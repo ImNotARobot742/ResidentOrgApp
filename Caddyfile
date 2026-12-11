@@ -1,4 +1,4 @@
-{$APP_DOMAIN} {
+residents.institutdetramayes.com, residents.institutdetramayes.fr, residents.institutdetramayes.org, {$APP_DOMAIN} {
 	encode zstd gzip
 	reverse_proxy orgatelier:3001
 }
