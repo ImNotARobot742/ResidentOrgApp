@@ -16,7 +16,7 @@ const frontendPath = path.resolve(__dirname, '../../frontend/dist');
 // Middleware
 app.use(cors({
   origin: (origin, callback) => {
-    const localDevelopmentOrigin = process.env.NODE_ENV !== 'production' &&
+    const localDevelopmentOrigin = process.env.NODE_ENV?.toLowerCase() !== 'production' &&
       /^http:\/\/(localhost|127\.0\.0\.1):\d+$/.test(origin ?? '');
     callback(null, !origin || origin === process.env.FRONTEND_ORIGIN || localDevelopmentOrigin);
   },

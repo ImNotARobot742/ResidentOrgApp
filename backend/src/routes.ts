@@ -1,6 +1,6 @@
 import express, { Request, Response } from 'express';
 import { randomBytes } from 'crypto';
-import { getAsync, allAsync, runAsync } from './db.js';
+import { getAsync, allAsync, runAsync, withTransaction, isPostgres, isUniqueConstraintError } from './db.js';
 import { AuthUser, requireAuth, requireRole, clearSessionCookie, getSessionToken, setSessionCookie } from './auth.js';
 import { hashPassword, hashSessionToken, verifyPassword } from './passwords.js';
 import { sendAccountSetupEmail } from './email.js';
@@ -59,7 +59,7 @@ const validPlanningDate = (value: unknown): value is string => {
 // ============= AUTHENTICATION =============
 
 router.post('/auth/login', async (req: Request, res: Response) => {
-  const email = typeof req.body.email === 'string' ? req.body.email.trim() : '';
+  const email = typeof req.body.email === 'string' ? req.body.email.trim().toLowerCase() : '';
   const password = typeof req.body.password === 'string' ? req.body.password : '';
   if (!emailPattern.test(email) || !password) {
     res.status(400).json({ error: 'Adresse courriel ou mot de passe invalide.' });
@@ -67,7 +67,7 @@ router.post('/auth/login', async (req: Request, res: Response) => {
   }
 
   try {
-    const account = await getAsync('SELECT * FROM users WHERE email = ? COLLATE NOCASE', [email]);
+    const account = await getAsync('SELECT * FROM users WHERE LOWER(email) = LOWER(?)', [email]);
     if (!account || !await verifyPassword(password, account.passwordHash)) {
       res.status(401).json({ error: 'Adresse courriel ou mot de passe incorrect.' });
       return;
@@ -104,24 +104,25 @@ router.post('/auth/set-password', async (req: Request, res: Response) => {
   const tokenHash = hashSessionToken(token);
   const now = new Date().toISOString();
   try {
-    await runAsync('BEGIN IMMEDIATE');
-    const setupToken = await getAsync(
-      'SELECT userId FROM password_setup_tokens WHERE tokenHash = ? AND usedAt IS NULL AND expiresAt > ?',
-      [tokenHash, now]
-    );
+    const setupToken = await withTransaction(async () => {
+      const validToken = await getAsync(
+        'SELECT userId FROM password_setup_tokens WHERE tokenHash = ? AND usedAt IS NULL AND expiresAt > ?',
+        [tokenHash, now]
+      );
+      if (!validToken) return null;
+
+      await runAsync('UPDATE users SET passwordHash = ? WHERE id = ?', [passwordHash, validToken.userId]);
+      await runAsync('UPDATE password_setup_tokens SET usedAt = ? WHERE tokenHash = ?', [now, tokenHash]);
+      await runAsync('DELETE FROM sessions WHERE userId = ?', [validToken.userId]);
+      return validToken;
+    });
     if (!setupToken) {
-      await runAsync('ROLLBACK');
       res.status(400).json({ error: 'Ce lien est invalide ou expiré.' });
       return;
     }
 
-    await runAsync('UPDATE users SET passwordHash = ? WHERE id = ?', [passwordHash, setupToken.userId]);
-    await runAsync('UPDATE password_setup_tokens SET usedAt = ? WHERE tokenHash = ?', [now, tokenHash]);
-    await runAsync('DELETE FROM sessions WHERE userId = ?', [setupToken.userId]);
-    await runAsync('COMMIT');
     res.json({ success: true });
   } catch (err) {
-    await runAsync('ROLLBACK').catch(() => undefined);
     res.status(500).json({ error: err });
   }
 });
@@ -201,7 +202,7 @@ router.post('/admin/users', requireRole('admin'), async (req: Request, res: Resp
     res.status(201).json({ success: true, emailSent: true });
   } catch (err: any) {
     if (userId !== undefined) await runAsync('DELETE FROM users WHERE id = ?', [userId]).catch(() => undefined);
-    const status = err.message?.includes('UNIQUE') ? 409 : 502;
+    const status = isUniqueConstraintError(err) ? 409 : 502;
     res.status(status).json({ error: status === 409 ? 'Cette adresse courriel est déjà utilisée.' : 'Le compte n’a pas été créé car le courriel n’a pas pu être envoyé.' });
   }
 });
@@ -226,25 +227,24 @@ router.post('/admin/users/:id/regenerate-password', requireRole('admin'), async 
   const expiresAt = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString();
 
   try {
-    await runAsync('BEGIN IMMEDIATE');
-    await runAsync('UPDATE users SET passwordHash = ? WHERE id = ?', [await hashPassword(temporaryPassword), target.id]);
-    await runAsync('DELETE FROM password_setup_tokens WHERE userId = ?', [target.id]);
-    await runAsync(
-      'INSERT INTO password_setup_tokens (tokenHash, userId, expiresAt) VALUES (?, ?, ?)',
-      [tokenHash, target.id, expiresAt]
-    );
-    const baseUrl = process.env.APP_BASE_URL!.replace(/\/$/, '');
-    await sendAccountSetupEmail({
-      email: target.email,
-      name: target.name,
-      temporaryPassword,
-      setupUrl: `${baseUrl}/set-password?token=${setupToken}`,
+    await withTransaction(async () => {
+      await runAsync('UPDATE users SET passwordHash = ? WHERE id = ?', [await hashPassword(temporaryPassword), target.id]);
+      await runAsync('DELETE FROM password_setup_tokens WHERE userId = ?', [target.id]);
+      await runAsync(
+        'INSERT INTO password_setup_tokens (tokenHash, userId, expiresAt) VALUES (?, ?, ?)',
+        [tokenHash, target.id, expiresAt]
+      );
+      const baseUrl = process.env.APP_BASE_URL!.replace(/\/$/, '');
+      await sendAccountSetupEmail({
+        email: target.email,
+        name: target.name,
+        temporaryPassword,
+        setupUrl: `${baseUrl}/set-password?token=${setupToken}`,
+      });
+      await runAsync('DELETE FROM sessions WHERE userId = ?', [target.id]);
     });
-    await runAsync('DELETE FROM sessions WHERE userId = ?', [target.id]);
-    await runAsync('COMMIT');
     res.json({ success: true, emailSent: true });
   } catch {
-    await runAsync('ROLLBACK').catch(() => undefined);
     res.status(502).json({ error: 'Le mot de passe n’a pas été régénéré car le courriel n’a pas pu être envoyé.' });
   }
 });
@@ -279,7 +279,7 @@ router.patch('/admin/users/:id', requireRole('admin'), async (req: Request, res:
     );
     res.json(await getAsync(`${selectPublicAccount} WHERE id = ?`, [req.params.id]));
   } catch (err: any) {
-    res.status(err.message?.includes('UNIQUE') ? 409 : 500).json({ error: err.message });
+    res.status(isUniqueConstraintError(err) ? 409 : 500).json({ error: (err as Error).message });
   }
 });
 
@@ -369,35 +369,31 @@ router.post('/planning/registrations', async (req: Request, res: Response) => {
   }
 
   try {
-    await runAsync('BEGIN IMMEDIATE');
-    const existing = await getAsync(
-      'SELECT id FROM planning_registrations WHERE userId = ? AND date = ? AND period = ? AND space = ?',
-      [userId, date, period, space]
-    );
-    if (existing) {
-      await runAsync('ROLLBACK');
-      res.status(409).json({ error: 'Vous êtes déjà inscrit à cet espace.' });
+    const result = await withTransaction(async () => {
+      const existing = await getAsync(
+        'SELECT id FROM planning_registrations WHERE userId = ? AND date = ? AND period = ? AND space = ?',
+        [userId, date, period, space]
+      );
+      if (existing) return { error: 'Vous êtes déjà inscrit à cet espace.' };
+
+      const { count } = await getAsync(
+        'SELECT COALESCE(SUM(peopleCount), 0) AS count FROM planning_registrations WHERE date = ? AND period = ? AND space = ?',
+        [date, period, space]
+      );
+      if (count + peopleCount > 3) return { error: 'Cet espace est déjà complet pour cette période.' };
+
+      const inserted = await runAsync(
+        'INSERT INTO planning_registrations (userId, date, period, space, peopleCount, note) VALUES (?, ?, ?, ?, ?, ?)',
+        [userId, date, period, space, peopleCount, note || null]
+      );
+      return { id: inserted.lastID };
+    });
+    if ('error' in result) {
+      res.status(409).json({ error: result.error });
       return;
     }
-
-    const { count } = await getAsync(
-      'SELECT COALESCE(SUM(peopleCount), 0) AS count FROM planning_registrations WHERE date = ? AND period = ? AND space = ?',
-      [date, period, space]
-    );
-    if (count + peopleCount > 3) {
-      await runAsync('ROLLBACK');
-      res.status(409).json({ error: 'Cet espace est déjà complet pour cette période.' });
-      return;
-    }
-
-    const result = await runAsync(
-      'INSERT INTO planning_registrations (userId, date, period, space, peopleCount, note) VALUES (?, ?, ?, ?, ?, ?)',
-      [userId, date, period, space, peopleCount, note || null]
-    );
-    await runAsync('COMMIT');
-    res.status(201).json({ id: result.lastID, userId, date, period, space, peopleCount, note: note || null });
+    res.status(201).json({ id: result.id, userId, date, period, space, peopleCount, note: note || null });
   } catch (err) {
-    await runAsync('ROLLBACK').catch(() => undefined);
     res.status(500).json({ error: err });
   }
 });
@@ -418,42 +414,50 @@ router.post('/planning/registrations/batch', async (req: Request, res: Response)
   }
 
   try {
-    await runAsync('BEGIN IMMEDIATE');
-    const registrations = [];
-    for (const slot of slots) {
-      const existing = await getAsync(
-        'SELECT id, peopleCount FROM planning_registrations WHERE userId = ? AND date = ? AND period = ? AND space = ?',
-        [userId, date, slot.period, slot.space]
-      );
-      const { count } = await getAsync(
-        'SELECT COALESCE(SUM(peopleCount), 0) AS count FROM planning_registrations WHERE date = ? AND period = ? AND space = ?',
-        [date, slot.period, slot.space]
-      );
-      const availableCount = count - (existing?.peopleCount ?? 0);
-      if (availableCount + peopleCount > 3) {
-        await runAsync('ROLLBACK');
-        res.status(409).json({ error: `Il n’y a pas assez de places pour ${slot.period === 'morning' ? 'le matin' : 'l’après-midi'} en ${slot.space === 'wood' ? 'bois' : 'métal'}.` });
-        return;
+    const result = await withTransaction(async () => {
+      const existingBySlot = new Map<string, any>();
+      for (const slot of slots) {
+        const key = `${slot.period}-${slot.space}`;
+        const existing = await getAsync(
+          'SELECT id, peopleCount FROM planning_registrations WHERE userId = ? AND date = ? AND period = ? AND space = ?',
+          [userId, date, slot.period, slot.space]
+        );
+        const { count } = await getAsync(
+          'SELECT COALESCE(SUM(peopleCount), 0) AS count FROM planning_registrations WHERE date = ? AND period = ? AND space = ?',
+          [date, slot.period, slot.space]
+        );
+        const availableCount = count - (existing?.peopleCount ?? 0);
+        if (availableCount + peopleCount > 3) {
+          return { error: `Il n’y a pas assez de places pour ${slot.period === 'morning' ? 'le matin' : 'l’après-midi'} en ${slot.space === 'wood' ? 'bois' : 'métal'}.` };
+        }
+        existingBySlot.set(key, existing);
       }
 
-      if (existing) {
-        await runAsync(
-          'UPDATE planning_registrations SET peopleCount = ?, note = ? WHERE id = ?',
-          [peopleCount, note || null, existing.id]
-        );
-        registrations.push({ id: existing.id, ...slot, peopleCount, note: note || null });
-      } else {
-        const result = await runAsync(
-          'INSERT INTO planning_registrations (userId, date, period, space, peopleCount, note) VALUES (?, ?, ?, ?, ?, ?)',
-          [userId, date, slot.period, slot.space, peopleCount, note || null]
-        );
-        registrations.push({ id: result.lastID, ...slot, peopleCount, note: note || null });
+      const registrations = [];
+      for (const slot of slots) {
+        const existing = existingBySlot.get(`${slot.period}-${slot.space}`);
+        if (existing) {
+          await runAsync(
+            'UPDATE planning_registrations SET peopleCount = ?, note = ? WHERE id = ?',
+            [peopleCount, note || null, existing.id]
+          );
+          registrations.push({ id: existing.id, ...slot, peopleCount, note: note || null });
+        } else {
+          const inserted = await runAsync(
+            'INSERT INTO planning_registrations (userId, date, period, space, peopleCount, note) VALUES (?, ?, ?, ?, ?, ?)',
+            [userId, date, slot.period, slot.space, peopleCount, note || null]
+          );
+          registrations.push({ id: inserted.lastID, ...slot, peopleCount, note: note || null });
+        }
       }
+      return { registrations };
+    });
+    if ('error' in result) {
+      res.status(409).json({ error: result.error });
+      return;
     }
-    await runAsync('COMMIT');
-    res.status(201).json({ registrations });
+    res.status(201).json({ registrations: result.registrations });
   } catch (err) {
-    await runAsync('ROLLBACK').catch(() => undefined);
     res.status(500).json({ error: err });
   }
 });
@@ -530,7 +534,7 @@ router.get('/admin/attendance', requireRole('admin'), async (req: Request, res: 
   try {
     const rows = await allAsync(
       `SELECT u.id AS userId, u.firstName, u.lastName,
-              COUNT(CASE WHEN a.present = 1 THEN 1 END) AS fullDaysSpent
+              COUNT(CASE WHEN a.present = TRUE THEN 1 END) AS fullDaysSpent
        FROM users u
        LEFT JOIN attendance a ON a.userId = u.id AND a.date LIKE ?
        WHERE u.role = 'artisan'
@@ -554,7 +558,7 @@ router.get('/admin/attendance/export/:month', requireRole('admin'), async (req: 
   try {
     const rows = await allAsync(
       `SELECT u.firstName, u.lastName,
-              COUNT(CASE WHEN a.present = 1 THEN 1 END) AS fullDaysSpent
+              COUNT(CASE WHEN a.present = TRUE THEN 1 END) AS fullDaysSpent
        FROM users u
        LEFT JOIN attendance a ON a.userId = u.id AND a.date LIKE ?
        WHERE u.role = 'artisan'
@@ -584,8 +588,8 @@ router.post('/attendance', requireRole('admin', 'artisan'), async (req: Request,
       return;
     }
     await runAsync(
-      'INSERT OR REPLACE INTO attendance (userId, date, present) VALUES (?, ?, ?)',
-      [userId, date, present ? 1 : 0]
+      'INSERT INTO attendance (userId, date, present) VALUES (?, ?, ?) ON CONFLICT (userId, date) DO UPDATE SET present = excluded.present',
+      [userId, date, present]
     );
     res.json({ userId, date, present });
   } catch (err) {
@@ -598,11 +602,14 @@ router.get('/attendance/export/:month', requireRole('admin', 'artisan'), async (
     const { month } = req.params; // YYYY-MM
     const monthFilter = `${month}%`;
 
+    const presentDatesAggregate = isPostgres
+      ? "STRING_AGG(CASE WHEN a.present = TRUE THEN a.date END, ',')"
+      : 'GROUP_CONCAT(CASE WHEN a.present = TRUE THEN a.date END)';
     const query = `
       SELECT 
         u.name,
-        COUNT(CASE WHEN a.present = 1 THEN 1 END) as daysPresentCount,
-        GROUP_CONCAT(CASE WHEN a.present = 1 THEN a.date END) as presentDates
+        COUNT(CASE WHEN a.present = TRUE THEN 1 END) as daysPresentCount,
+        ${presentDatesAggregate} as presentDates
       FROM users u
       LEFT JOIN attendance a ON u.id = a.userId AND a.date LIKE ?
       GROUP BY u.id, u.name
@@ -645,10 +652,10 @@ router.get('/tools', requireRole('admin', 'artisan'), async (req: Request, res: 
 router.post('/tools', requireRole('admin'), async (req: Request, res: Response) => {
   try {
     const { name } = req.body;
-    const result = await runAsync('INSERT INTO tools (name, available) VALUES (?, 1)', [name]);
+    const result = await runAsync('INSERT INTO tools (name, available) VALUES (?, TRUE)', [name]);
     res.json({ id: result.lastID, name, available: true });
   } catch (err: any) {
-    if (err.message.includes('UNIQUE')) {
+    if (isUniqueConstraintError(err)) {
       res.status(400).json({ error: 'Cet outil existe déjà' });
     } else {
       res.status(500).json({ error: err.message });

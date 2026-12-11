@@ -13,7 +13,7 @@ Prototype full-stack pour gérer les présences, le pointage et les outils empru
 
 - **Frontend** : React 18 + TypeScript + TailwindCSS + Vite
 - **Backend** : Express.js + TypeScript
-- **Base de données** : SQLite (fichier local)
+- **Base de données** : SQLite (par défaut) ou PostgreSQL (`DATABASE_URL`)
 
 ## Installation
 
@@ -43,6 +43,10 @@ Les paramètres peuvent différer selon l'offre OVHcloud (par exemple Email Pro 
 - `FRONTEND_ORIGIN` définit l'origine autorisée pour les requêtes avec session.
 
 Dans Render, ajoutez ces mêmes valeurs dans les variables d'environnement du service. Lors de la création d'un compte, l'admin ne choisit pas le mot de passe : un mot de passe temporaire et un lien à usage unique valable 24 heures sont envoyés par courriel.
+
+### Configuration de la base de données
+
+Sans `DATABASE_URL`, l'application utilise SQLite dans `backend/app.db`, ou dans le chemin indiqué par `DATABASE_PATH`. Pour utiliser PostgreSQL, définissez `DATABASE_URL` avec l'URL de connexion fournie par l'hébergeur; l'initialisation du schéma et `INITIAL_ACCOUNTS_JSON` fonctionnent avec les deux moteurs. Définissez `DATABASE_SSL=true` uniquement si le fournisseur exige TLS. Conservez l'URL de connexion dans les variables secrètes de l'hébergeur et non dans Git.
 
 ### Lancement en local
 
@@ -92,6 +96,10 @@ ResidentOrgApp/
 ## Comptes
 
 Pour initialiser une nouvelle base vide, définissez temporairement `INITIAL_ACCOUNTS_JSON` dans l’environnement du serveur avec un tableau JSON contenant `firstName`, `lastName`, `email`, `password` et `role` (`admin`, `artisan` ou `institut`) pour chaque compte. Utilisez un gestionnaire de secrets ou les variables d’environnement de l’hébergeur; ne placez pas les mots de passe dans le dépôt. Après le premier démarrage réussi, retirez cette variable. Les comptes ne sont créés automatiquement que si la table des utilisateurs est vide.
+
+Pour réinitialiser une base existante, définissez aussi `RESET_DATABASE_ONCE=true` dans l’environnement du service. Au démarrage, toutes les données de l’application seront supprimées et les comptes de `INITIAL_ACCOUNTS_JSON` seront recréés. La réinitialisation est enregistrée dans la base et ne se répète pas si le service redémarre avec ce paramètre encore activé. Après avoir vérifié le démarrage et les comptes, retirez `RESET_DATABASE_ONCE` et `INITIAL_ACCOUNTS_JSON` des variables d’environnement.
+
+Sur Render, SQLite doit être placé sur un disque persistant pour conserver les comptes et les données entre les redémarrages et déploiements. Montez le disque sur `/var/data` et définissez `DATABASE_PATH=/var/data/app.db`. Sans disque persistant, les données SQLite peuvent être perdues lors d’un redémarrage ou déploiement.
 
 ## Points d'accès API
 
@@ -153,3 +161,16 @@ Boite a idée pour les prochaines réunions
 Résmué hebdo benj ?
 Dates de réunions sur calendrier ?
 Gestion dechets ? 
+Mail si benj bloque un jour ou qq1 est deja inscrit 
+
+
+Benjamin Institut / benjamind@institutdetramayes.fr / benjaminleplusb0
+
+Two institut accounts :
+Blanche Institut / blancheh@institutdetramayes.fr / blanchelaplusb3ll3
+Guillaume Institut / guillaumem@institutdetramayes.fr / guillaumeleplusb0
+
+Les comptes artisans :
+Mathilde Feutry / mathilde.ftry@gmail.com / mathildemonamoureus3
+
+William Lambert / 2001.lambertwil@gmail.com / coll0cbogoss

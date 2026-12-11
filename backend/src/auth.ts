@@ -35,7 +35,7 @@ export function setSessionCookie(res: Response, token: string) {
   const maxAge = 7 * 24 * 60 * 60;
   res.cookie(SESSION_COOKIE, token, {
     httpOnly: true,
-    secure: process.env.NODE_ENV === 'production',
+    secure: process.env.NODE_ENV?.toLowerCase() === 'production',
     sameSite: 'lax',
     path: '/api',
     maxAge: maxAge * 1000,
@@ -45,7 +45,7 @@ export function setSessionCookie(res: Response, token: string) {
 export function clearSessionCookie(res: Response) {
   res.clearCookie(SESSION_COOKIE, {
     httpOnly: true,
-    secure: process.env.NODE_ENV === 'production',
+    secure: process.env.NODE_ENV?.toLowerCase() === 'production',
     sameSite: 'lax',
     path: '/api',
   });

@@ -1,6 +1,7 @@
 
-# Use Node.js LTS
-FROM node:22-bookworm-slim
+# Build the frontend and backend in a separate stage so build tools stay out
+# of the published runtime image.
+FROM node:22-bookworm-slim AS build
 
 WORKDIR /app
 
@@ -18,10 +19,19 @@ COPY . .
 # Build frontend and backend
 RUN npm run build
 
+RUN npm prune --omit=dev
+
+FROM node:22-bookworm-slim AS runtime
+
+WORKDIR /app
+
 ENV NODE_ENV=production
 
-# Backend port (adjust if your production server uses another port)
 EXPOSE 3001
 
-# Start the application
-CMD ["npm", "start"]
+COPY --from=build /app/node_modules ./node_modules
+COPY --from=build /app/backend/package.json ./backend/package.json
+COPY --from=build /app/backend/dist ./backend/dist
+COPY --from=build /app/frontend/dist ./frontend/dist
+
+CMD ["node", "backend/dist/index.js"]
