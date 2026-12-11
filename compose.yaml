@@ -1,23 +1,41 @@
-
 services:
   orgatelier:
     build:
       context: .
       dockerfile: dockerfile
-
     container_name: orgatelier
     restart: unless-stopped
-
-    ports:
-      - "3001:3001"
-
+    stop_signal: SIGINT
+    expose:
+      - "3001"
     env_file:
       - .env
-
     environment:
       NODE_ENV: production
       PORT: 3001
-
+      DATABASE_PATH: /data/app.db
+      FRONTEND_ORIGIN: https://${APP_DOMAIN:?Set APP_DOMAIN in .env}
+      APP_BASE_URL: https://${APP_DOMAIN:?Set APP_DOMAIN in .env}
     volumes:
-      # Persist the SQLite database outside the container.
-      - ./backend/app.db:/app/backend/app.db
+      - app_data:/data
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    environment:
+      APP_DOMAIN: ${APP_DOMAIN:?Set APP_DOMAIN in .env}
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      - orgatelier
+
+volumes:
+  app_data:
+  caddy_data:
+  caddy_config:

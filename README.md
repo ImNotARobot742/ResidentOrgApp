@@ -69,6 +69,25 @@ npm run build
 npm start
 ```
 
+### Déploiement sur un VPS OVHcloud avec Docker
+
+Pour cette application à faible trafic, un VPS d'entrée de gamme (2 vCores, 4 Go de RAM) suffit généralement; vous pourrez augmenter ses ressources plus tard. Choisissez une région en France, Ubuntu 24.04 LTS et une clé SSH. Le fichier `compose.yaml` lance l'application et Caddy : seul Caddy expose les ports web et gère automatiquement le HTTPS. La base SQLite et les certificats sont conservés dans des volumes Docker.
+
+1. Faites pointer l'enregistrement DNS `A` du domaine vers l'adresse IPv4 du VPS. N'ajoutez un enregistrement `AAAA` que si IPv6 est configuré. Ne modifiez pas les enregistrements MX/TXT utilisés par les courriels.
+2. Installez Docker Engine et le plugin Docker Compose en suivant le [guide OVHcloud](https://docs.ovhcloud.com/en/guides/bare-metal-cloud/virtual-private-servers/install-docker-on-vps/).
+3. Récupérez le dépôt sur le VPS, puis copiez `.env.example` vers `.env`. Vérifiez `APP_DOMAIN`, `FRONTEND_ORIGIN` et `APP_BASE_URL`; configurez également les paramètres SMTP pour les courriels.
+4. Pour initialiser une base neuve, configurez temporairement `INITIAL_ACCOUNTS_JSON` avec un seul compte admin et un mot de passe unique et robuste. Ne partagez pas ce secret et ne l'ajoutez pas au dépôt. Après le premier démarrage réussi, retirez cette variable de `.env`.
+5. Depuis le dossier du dépôt, lancez :
+
+   ```bash
+   docker compose up -d --build
+   docker compose logs -f orgatelier caddy
+   ```
+
+   Caddy pourra obtenir le certificat HTTPS une fois le DNS propagé et les ports 80 et 443 accessibles. L'application sera disponible sur `https://institutdetramayes.com`.
+
+Les redéploiements utilisent `docker compose up -d --build` et conservent la base SQLite dans le volume `app_data`. Gardez des sauvegardes séparées de la base; une sauvegarde VPS ne remplace pas un test de restauration.
+
 ## File Structure
 
 ```
@@ -151,26 +170,4 @@ Un jour pointé comme présent compte comme un jour complet dans le sommaire adm
 - Les mots de passe ne sont jamais stockés en clair
 - Les anciennes données de présence sont supprimées au démarrage; le planning utilise désormais les inscriptions par jour, demi-journée et espace
 - La première initialisation du nouveau schéma POC recrée la base et supprime les anciennes données de démonstration
-- La base SQLite est stockée dans `backend/app.db`
-
-Compte : options (supprimer le compte, ajouter un jour au planning -> s'ajoute a pointage, petite page résumé avec nmbre de jours (et prix), matos emprunté, ...)
-Consommables mail benj mail hebdo stocks
-Export CSV --> mail benj 
-Export calendrier 
-Boite a idée pour les prochaines réunions 
-Résmué hebdo benj ?
-Dates de réunions sur calendrier ?
-Gestion dechets ? 
-Mail si benj bloque un jour ou qq1 est deja inscrit 
-
-
-Benjamin Institut / benjamind@institutdetramayes.fr / benjaminleplusb0
-
-Two institut accounts :
-Blanche Institut / blancheh@institutdetramayes.fr / blanchelaplusb3ll3
-Guillaume Institut / guillaumem@institutdetramayes.fr / guillaumeleplusb0
-
-Les comptes artisans :
-Mathilde Feutry / mathilde.ftry@gmail.com / mathildemonamoureus3
-
-William Lambert / 2001.lambertwil@gmail.com / coll0cbogoss
+- La base SQLite est stockée dans `backend/app.db`.
