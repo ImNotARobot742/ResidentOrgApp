@@ -39,8 +39,9 @@ Pour une adresse OVHcloud **MX Plan** (accessible via Roundcube), configurez `SM
 Les paramètres peuvent différer selon l'offre OVHcloud (par exemple Email Pro ou Hosted Exchange). Si vous n'avez pas une offre MX Plan ou si l'envoi échoue, vérifiez le nom du serveur SMTP sortant et les paramètres de sécurité dans l'espace client OVHcloud pour votre service.
 
 - `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD`, `SMTP_FROM` configurent l'envoi des courriels.
-- `APP_BASE_URL` définit le domaine utilisé dans le lien de configuration du mot de passe.
-- `FRONTEND_ORIGIN` définit l'origine autorisée pour les requêtes avec session.
+- `APP_BASE_URL` définit l'origine canonique (une seule URL) utilisée dans le lien de configuration du mot de passe.
+- `FRONTEND_ORIGIN` définit l'origine autorisée (une seule URL) pour les requêtes avec session.
+- `APP_DOMAIN` peut contenir plusieurs noms d'hôte séparés par des virgules pour Caddy; choisissez une seule origine canonique pour `APP_BASE_URL` et `FRONTEND_ORIGIN`.
 
 Dans Render, ajoutez ces mêmes valeurs dans les variables d'environnement du service. Lors de la création d'un compte, l'admin ne choisit pas le mot de passe : un mot de passe temporaire et un lien à usage unique valable 24 heures sont envoyés par courriel.
 

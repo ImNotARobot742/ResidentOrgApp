@@ -14,8 +14,8 @@ services:
       NODE_ENV: production
       PORT: 3001
       DATABASE_PATH: /data/app.db
-      FRONTEND_ORIGIN: https://${APP_DOMAIN:?Set APP_DOMAIN in .env}
-      APP_BASE_URL: https://${APP_DOMAIN:?Set APP_DOMAIN in .env}
+      FRONTEND_ORIGIN: ${FRONTEND_ORIGIN:?Set FRONTEND_ORIGIN in .env}
+      APP_BASE_URL: ${APP_BASE_URL:?Set APP_BASE_URL in .env}
     volumes:
       - app_data:/data
 
