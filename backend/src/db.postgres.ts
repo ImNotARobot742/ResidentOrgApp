@@ -111,9 +111,43 @@ async function initializeDatabase() {
       userId INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
       date TEXT NOT NULL,
       present BOOLEAN NOT NULL DEFAULT TRUE,
+      plannedMorning BOOLEAN NOT NULL DEFAULT FALSE,
+      plannedAfternoon BOOLEAN NOT NULL DEFAULT FALSE,
       UNIQUE(userId, date)
     )
   `);
+  const { count: plannedMorningColumnExists } = await getAsync(
+    `SELECT COUNT(*) AS count
+     FROM information_schema.columns
+     WHERE table_schema = current_schema() AND table_name = 'attendance' AND column_name = 'plannedmorning'`
+  );
+  if (!plannedMorningColumnExists) {
+    await runAsync('ALTER TABLE attendance ADD COLUMN plannedMorning BOOLEAN NOT NULL DEFAULT FALSE');
+    await runAsync(
+      `INSERT INTO attendance (userId, date, present, plannedMorning)
+       SELECT userId, date, FALSE,
+              CASE WHEN COUNT(CASE WHEN period = 'morning' THEN 1 END) > 0 THEN TRUE ELSE FALSE END
+       FROM planning_registrations
+       GROUP BY userId, date
+       ON CONFLICT (userId, date) DO UPDATE SET plannedMorning = EXCLUDED.plannedMorning`
+    );
+  }
+  const { count: plannedAfternoonColumnExists } = await getAsync(
+    `SELECT COUNT(*) AS count
+     FROM information_schema.columns
+     WHERE table_schema = current_schema() AND table_name = 'attendance' AND column_name = 'plannedafternoon'`
+  );
+  if (!plannedAfternoonColumnExists) {
+    await runAsync('ALTER TABLE attendance ADD COLUMN plannedAfternoon BOOLEAN NOT NULL DEFAULT FALSE');
+    await runAsync(
+      `INSERT INTO attendance (userId, date, present, plannedAfternoon)
+       SELECT userId, date, FALSE,
+              CASE WHEN COUNT(CASE WHEN period = 'afternoon' THEN 1 END) > 0 THEN TRUE ELSE FALSE END
+       FROM planning_registrations
+       GROUP BY userId, date
+       ON CONFLICT (userId, date) DO UPDATE SET plannedAfternoon = EXCLUDED.plannedAfternoon`
+    );
+  }
   await runAsync(`
     CREATE TABLE IF NOT EXISTS tools (
       id ${identityPrimaryKey},
@@ -255,7 +289,7 @@ function prepareQuery(sql: string) {
 const camelCaseFields = new Map(
   ['userId', 'firstName', 'lastName', 'passwordHash', 'profilePicture', 'peopleCount', 'toolId',
     'borrowDate', 'returnDate', 'toolName', 'userName', 'daysPresentCount', 'presentDates',
-    'fullDaysSpent', 'tokenHash', 'expiresAt', 'usedAt']
+    'fullDaysSpent', 'plannedMorning', 'plannedAfternoon', 'tokenHash', 'expiresAt', 'usedAt']
     .map((field) => [field.toLowerCase(), field])
 );
 

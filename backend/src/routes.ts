@@ -56,6 +56,17 @@ const validPlanningDate = (value: unknown): value is string => {
   return !Number.isNaN(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value;
 };
 
+const recordPlanningAttendance = (userId: number, date: string, period: PlanningPeriod) => (
+  runAsync(
+    `INSERT INTO attendance (userId, date, present, plannedMorning, plannedAfternoon)
+     VALUES (?, ?, FALSE, ?, ?)
+     ON CONFLICT (userId, date) DO UPDATE SET
+       plannedMorning = attendance.plannedMorning OR excluded.plannedMorning,
+       plannedAfternoon = attendance.plannedAfternoon OR excluded.plannedAfternoon`,
+    [userId, date, period === 'morning', period === 'afternoon']
+  )
+);
+
 // ============= AUTHENTICATION =============
 
 router.post('/auth/login', async (req: Request, res: Response) => {
@@ -361,9 +372,14 @@ router.post('/planning/registrations', async (req: Request, res: Response) => {
   const userId = req.authUser?.id;
   const peopleCount = Number(req.body.peopleCount ?? 1);
   const override = req.body.override === true;
+  const removeRegistrationIds = req.body.removeRegistrationIds ?? [];
+  const validRemovalIds = Array.isArray(removeRegistrationIds) &&
+    removeRegistrationIds.every((id) => Number.isInteger(id) && id > 0) &&
+    new Set(removeRegistrationIds).size === removeRegistrationIds.length;
   const note = typeof req.body.note === 'string' ? req.body.note.trim() : '';
   if (!userId || !validPlanningDate(date) || !Number.isInteger(peopleCount) || peopleCount < 1 || peopleCount > 3 ||
       (req.authUser?.role === 'artisan' && peopleCount !== 1) ||
+      !validRemovalIds ||
       (req.body.override !== undefined && typeof req.body.override !== 'boolean') ||
       !['morning', 'afternoon'].includes(period) || !['wood', 'metal'].includes(space) || note.length > 300) {
     res.status(400).json({ error: 'Inscription invalide.' });
@@ -371,6 +387,10 @@ router.post('/planning/registrations', async (req: Request, res: Response) => {
   }
   if (override && req.authUser?.role !== 'admin') {
     res.status(403).json({ error: 'Seul un administrateur peut forcer la capacité.' });
+    return;
+  }
+  if (removeRegistrationIds.length && !override) {
+    res.status(403).json({ error: 'Une désinscription forcée nécessite une dérogation administrateur.' });
     return;
   }
 
@@ -381,6 +401,28 @@ router.post('/planning/registrations', async (req: Request, res: Response) => {
         [userId, date, period, space]
       );
       if (existing) return { error: 'Vous êtes déjà inscrit à cet espace.' };
+
+      const kickedUsers = removeRegistrationIds.length
+        ? await allAsync(
+          `SELECT pr.id, u.email, u.name
+           FROM planning_registrations pr
+           JOIN users u ON u.id = pr.userId
+           WHERE pr.id IN (${removeRegistrationIds.map(() => '?').join(',')})
+             AND pr.date = ? AND pr.period = ? AND pr.space = ?`,
+          [...removeRegistrationIds, date, period, space]
+        ) as { id: number; email: string; name: string }[]
+        : [];
+      if (kickedUsers.length !== removeRegistrationIds.length) {
+        return { error: 'Une ou plusieurs inscriptions à désinscrire sont introuvables dans ce créneau.' };
+      }
+      if (removeRegistrationIds.length) {
+        await runAsync(
+          `DELETE FROM planning_registrations
+           WHERE id IN (${removeRegistrationIds.map(() => '?').join(',')})
+             AND date = ? AND period = ? AND space = ?`,
+          [...removeRegistrationIds, date, period, space]
+        );
+      }
 
       const { count } = await getAsync(
         'SELECT COALESCE(SUM(peopleCount), 0) AS count FROM planning_registrations WHERE date = ? AND period = ? AND space = ?',
@@ -403,27 +445,39 @@ router.post('/planning/registrations', async (req: Request, res: Response) => {
         'INSERT INTO planning_registrations (userId, date, period, space, peopleCount, note) VALUES (?, ?, ?, ?, ?, ?)',
         [userId, date, period, space, peopleCount, note || null]
       );
-      return { id: inserted.lastID, overridden, affectedUsers };
+      await recordPlanningAttendance(userId, date, period);
+      return { id: inserted.lastID, overridden, affectedUsers, kickedUsers };
     });
     if ('error' in result) {
       res.status(409).json({ error: result.error });
       return;
     }
     let notificationsSent = true;
-    if (result.overridden) {
-      const notifications = await Promise.allSettled(result.affectedUsers.map((affectedUser) =>
+    const notifications = await Promise.allSettled([
+      ...result.kickedUsers.map((affectedUser) =>
         sendPlanningOverrideEmail({
           email: affectedUser.email,
           name: affectedUser.name,
           date,
           period,
           space,
+          outcome: 'removed',
         })
-      ));
-      notificationsSent = notifications.every((notification) => notification.status === 'fulfilled');
-      if (!notificationsSent) {
-        console.error('One or more planning override notification emails could not be sent.');
-      }
+      ),
+      ...result.affectedUsers.map((affectedUser) =>
+        sendPlanningOverrideEmail({
+          email: affectedUser.email,
+          name: affectedUser.name,
+          date,
+          period,
+          space,
+          outcome: 'overridden',
+        })
+      ),
+    ]);
+    notificationsSent = notifications.every((notification) => notification.status === 'fulfilled');
+    if (!notificationsSent) {
+      console.error('One or more planning override notification emails could not be sent.');
     }
     res.status(201).json({
       id: result.id,
@@ -446,6 +500,10 @@ router.post('/planning/registrations/batch', async (req: Request, res: Response)
   const { date, slots } = req.body;
   const peopleCount = Number(req.body.peopleCount ?? 1);
   const override = req.body.override === true;
+  const removeRegistrationIds = req.body.removeRegistrationIds ?? [];
+  const validRemovalIds = Array.isArray(removeRegistrationIds) &&
+    removeRegistrationIds.every((id) => Number.isInteger(id) && id > 0) &&
+    new Set(removeRegistrationIds).size === removeRegistrationIds.length;
   const note = typeof req.body.note === 'string' ? req.body.note.trim() : '';
   const validSlots = Array.isArray(slots) && slots.length >= 1 && slots.length <= 4 &&
     slots.every((slot) => ['morning', 'afternoon'].includes(slot?.period) && ['wood', 'metal'].includes(slot?.space));
@@ -453,12 +511,17 @@ router.post('/planning/registrations/batch', async (req: Request, res: Response)
   if (!userId || !validPlanningDate(date) || !validSlots || !uniqueSlots ||
       !Number.isInteger(peopleCount) || peopleCount < 1 || peopleCount > 3 ||
       (req.authUser?.role === 'artisan' && peopleCount !== 1) ||
+      !validRemovalIds ||
       (req.body.override !== undefined && typeof req.body.override !== 'boolean') || note.length > 300) {
     res.status(400).json({ error: 'Sélectionnez de 1 à 4 créneaux valides et vérifiez le nombre de personnes.' });
     return;
   }
   if (override && req.authUser?.role !== 'admin') {
     res.status(403).json({ error: 'Seul un administrateur peut forcer la capacité.' });
+    return;
+  }
+  if (removeRegistrationIds.length && !override) {
+    res.status(403).json({ error: 'Une désinscription forcée nécessite une dérogation administrateur.' });
     return;
   }
 
@@ -471,6 +534,13 @@ router.post('/planning/registrations/batch', async (req: Request, res: Response)
         period: PlanningPeriod;
         space: PlanningSpace;
       }[] = [];
+      const kickedNotifications: {
+        email: string;
+        name: string;
+        period: PlanningPeriod;
+        space: PlanningSpace;
+      }[] = [];
+      const removedIds = new Set<number>();
       for (const slot of slots) {
         const key = `${slot.period}-${slot.space}`;
         const existing = await getAsync(
@@ -481,10 +551,32 @@ router.post('/planning/registrations/batch', async (req: Request, res: Response)
           'SELECT COALESCE(SUM(peopleCount), 0) AS count FROM planning_registrations WHERE date = ? AND period = ? AND space = ?',
           [date, slot.period, slot.space]
         );
+        const slotRemovals = removeRegistrationIds.length
+          ? await allAsync(
+            `SELECT pr.id, pr.peopleCount, u.email, u.name
+             FROM planning_registrations pr
+             JOIN users u ON u.id = pr.userId
+             WHERE pr.id IN (${removeRegistrationIds.map(() => '?').join(',')})
+               AND pr.date = ? AND pr.period = ? AND pr.space = ?`,
+            [...removeRegistrationIds, date, slot.period, slot.space]
+          ) as { id: number; peopleCount: number; email: string; name: string }[]
+          : [];
+        for (const removed of slotRemovals) {
+          removedIds.add(removed.id);
+          kickedNotifications.push({
+            email: removed.email,
+            name: removed.name,
+            period: slot.period,
+            space: slot.space,
+          });
+        }
         if (req.authUser?.role === 'artisan' && count >= 3) {
           return { error: `Toute la journée n’est pas disponible : le créneau ${slot.period === 'morning' ? 'du matin' : 'de l’après-midi'} en ${slot.space === 'wood' ? 'bois' : 'métal'} est complet.` };
         }
-        const availableCount = count - (existing?.peopleCount ?? 0);
+        const existingWillBeRemoved = Boolean(existing && removeRegistrationIds.includes(existing.id));
+        const removedPeopleCount = slotRemovals.reduce((sum, registration) => sum + registration.peopleCount, 0);
+        const availableCount = count - removedPeopleCount -
+          (existingWillBeRemoved ? 0 : existing?.peopleCount ?? 0);
         const capacityExceeded = availableCount + peopleCount > 3;
         if (capacityExceeded && !override) {
           return { error: `Il n’y a pas assez de places pour ${slot.period === 'morning' ? 'le matin' : 'l’après-midi'} en ${slot.space === 'wood' ? 'bois' : 'métal'}.` };
@@ -494,8 +586,11 @@ router.post('/planning/registrations/batch', async (req: Request, res: Response)
             `SELECT u.email, u.name
              FROM planning_registrations pr
              JOIN users u ON u.id = pr.userId
-             WHERE pr.date = ? AND pr.period = ? AND pr.space = ?`,
-            [date, slot.period, slot.space]
+             WHERE pr.date = ? AND pr.period = ? AND pr.space = ?
+               AND pr.id NOT IN (${removeRegistrationIds.length ? removeRegistrationIds.map(() => '?').join(',') : '0'})`,
+            removeRegistrationIds.length
+              ? [date, slot.period, slot.space, ...removeRegistrationIds]
+              : [date, slot.period, slot.space]
           ) as { email: string; name: string }[];
           overrideNotifications.push(...affectedUsers.map((affectedUser) => ({
             ...affectedUser,
@@ -503,7 +598,17 @@ router.post('/planning/registrations/batch', async (req: Request, res: Response)
             space: slot.space,
           })));
         }
-        existingBySlot.set(key, existing);
+        existingBySlot.set(key, existingWillBeRemoved ? null : existing);
+      }
+      if (removedIds.size !== removeRegistrationIds.length) {
+        return { error: 'Une ou plusieurs inscriptions à désinscrire sont introuvables dans les créneaux sélectionnés.' };
+      }
+      if (removeRegistrationIds.length) {
+        await runAsync(
+          `DELETE FROM planning_registrations
+           WHERE id IN (${removeRegistrationIds.map(() => '?').join(',')}) AND date = ?`,
+          [...removeRegistrationIds, date]
+        );
       }
 
       const registrations = [];
@@ -520,21 +625,32 @@ router.post('/planning/registrations/batch', async (req: Request, res: Response)
             'INSERT INTO planning_registrations (userId, date, period, space, peopleCount, note) VALUES (?, ?, ?, ?, ?, ?)',
             [userId, date, slot.period, slot.space, peopleCount, note || null]
           );
+          await recordPlanningAttendance(userId, date, slot.period);
           registrations.push({ id: inserted.lastID, ...slot, peopleCount, note: note || null });
         }
       }
-      return { registrations, overrideNotifications };
+      return { registrations, overrideNotifications, kickedNotifications };
     });
     if ('error' in result) {
       res.status(409).json({ error: result.error });
       return;
     }
-    const notifications = await Promise.allSettled(result.overrideNotifications.map((affectedUser) =>
-      sendPlanningOverrideEmail({
-        ...affectedUser,
-        date,
-      })
-    ));
+    const notifications = await Promise.allSettled([
+      ...result.kickedNotifications.map((affectedUser) =>
+        sendPlanningOverrideEmail({
+          ...affectedUser,
+          date,
+          outcome: 'removed',
+        })
+      ),
+      ...result.overrideNotifications.map((affectedUser) =>
+        sendPlanningOverrideEmail({
+          ...affectedUser,
+          date,
+          outcome: 'overridden',
+        })
+      ),
+    ]);
     const notificationsSent = notifications.every((notification) => notification.status === 'fulfilled');
     if (!notificationsSent) {
       console.error('One or more planning override notification emails could not be sent.');
@@ -585,7 +701,14 @@ router.delete('/planning/registrations/:id', async (req: Request, res: Response)
 
 // ============= ATTENDANCE (CLOCKING) =============
 
-router.get('/attendance', requireRole('admin', 'artisan'), async (req: Request, res: Response) => {
+const attendanceHalfDayUnits = `CASE WHEN a.present = TRUE THEN 2 ELSE
+  (CASE WHEN a.plannedMorning = TRUE THEN 1 ELSE 0 END) +
+  (CASE WHEN a.plannedAfternoon = TRUE THEN 1 ELSE 0 END)
+END`;
+const attendanceFullDays = `CAST(COALESCE(SUM(${attendanceHalfDayUnits}), 0) / 2 AS INTEGER)`;
+const attendanceDatePresent = '(a.present = TRUE OR a.plannedMorning = TRUE OR a.plannedAfternoon = TRUE)';
+
+router.get('/attendance', requireRole('admin', 'artisan', 'institut'), async (req: Request, res: Response) => {
   try {
     const month = req.query.month;
     const userId = req.authUser?.role === 'admin' ? req.query.userId : req.authUser?.id;
@@ -605,7 +728,19 @@ router.get('/attendance', requireRole('admin', 'artisan'), async (req: Request, 
 
     query += ' ORDER BY a.date DESC';
     const rows = await allAsync(query, params);
-    res.json(rows);
+    res.json(rows.map((row: any) => {
+      const manualPresent = Boolean(row.present);
+      const plannedMorning = Boolean(row.plannedMorning);
+      const plannedAfternoon = Boolean(row.plannedAfternoon);
+      return {
+        ...row,
+        manualPresent,
+        plannedMorning,
+        plannedAfternoon,
+        plannedHalfDays: Number(plannedMorning) + Number(plannedAfternoon),
+        present: manualPresent || plannedMorning || plannedAfternoon,
+      };
+    }));
   } catch (err) {
     res.status(500).json({ error: err });
   }
@@ -621,7 +756,7 @@ router.get('/admin/attendance', requireRole('admin'), async (req: Request, res: 
   try {
     const rows = await allAsync(
       `SELECT u.id AS userId, u.firstName, u.lastName,
-              COUNT(CASE WHEN a.present = TRUE THEN 1 END) AS fullDaysSpent
+              ${attendanceFullDays} AS fullDaysSpent
        FROM users u
        LEFT JOIN attendance a ON a.userId = u.id AND a.date LIKE ?
        WHERE u.role = 'artisan'
@@ -645,7 +780,7 @@ router.get('/admin/attendance/export/:month', requireRole('admin'), async (req: 
   try {
     const rows = await allAsync(
       `SELECT u.firstName, u.lastName,
-              COUNT(CASE WHEN a.present = TRUE THEN 1 END) AS fullDaysSpent
+              ${attendanceFullDays} AS fullDaysSpent
        FROM users u
        LEFT JOIN attendance a ON a.userId = u.id AND a.date LIKE ?
        WHERE u.role = 'artisan'
@@ -666,7 +801,7 @@ router.get('/admin/attendance/export/:month', requireRole('admin'), async (req: 
   }
 });
 
-router.post('/attendance', requireRole('admin', 'artisan'), async (req: Request, res: Response) => {
+router.post('/attendance', requireRole('admin', 'artisan', 'institut'), async (req: Request, res: Response) => {
   try {
     const userId = req.authUser?.role === 'admin' ? Number(req.body.userId) : req.authUser!.id;
     const { date, present } = req.body;
@@ -684,18 +819,18 @@ router.post('/attendance', requireRole('admin', 'artisan'), async (req: Request,
   }
 });
 
-router.get('/attendance/export/:month', requireRole('admin', 'artisan'), async (req: Request, res: Response) => {
+router.get('/attendance/export/:month', requireRole('admin', 'artisan', 'institut'), async (req: Request, res: Response) => {
   try {
     const { month } = req.params; // YYYY-MM
     const monthFilter = `${month}%`;
 
     const presentDatesAggregate = isPostgres
-      ? "STRING_AGG(CASE WHEN a.present = TRUE THEN a.date END, ',')"
-      : 'GROUP_CONCAT(CASE WHEN a.present = TRUE THEN a.date END)';
+      ? `STRING_AGG(CASE WHEN ${attendanceDatePresent} THEN a.date END, ',')`
+      : `GROUP_CONCAT(CASE WHEN ${attendanceDatePresent} THEN a.date END)`;
     const query = `
       SELECT 
         u.name,
-        COUNT(CASE WHEN a.present = TRUE THEN 1 END) as daysPresentCount,
+        ${attendanceFullDays} AS daysPresentCount,
         ${presentDatesAggregate} as presentDates
       FROM users u
       LEFT JOIN attendance a ON u.id = a.userId AND a.date LIKE ?

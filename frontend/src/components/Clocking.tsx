@@ -32,7 +32,7 @@ export default function Clocking() {
   const calendarDates = getMonthCalendarDates(currentDate);
 
   useEffect(() => {
-    if (currentUser?.role === 'artisan') loadAttendance();
+    if (currentUser) loadAttendance();
   }, [currentDate, currentUser?.id]);
 
   const loadAttendance = async () => {
@@ -52,21 +52,21 @@ export default function Clocking() {
   };
 
   const toggleAttendance = async (userId: number, date: string) => {
-    if (currentUser?.role !== 'artisan' || userId !== currentUser.id || !date.startsWith(monthStr)) return;
+    if (!currentUser || userId !== currentUser.id || !date.startsWith(monthStr)) return;
     const current = attendance.find((a) => a.userId === userId && a.date === date);
 
     try {
-      await addAttendance(userId, date, !current?.present);
+      await addAttendance(userId, date, !current?.manualPresent);
       loadAttendance();
     } catch (err) {
       console.error('Erreur lors de la modification du pointage :', err);
     }
   };
 
-  if (currentUser?.role === 'admin') return <AdminAttendance />;
-
   return (
-    <div className="w-full">
+    <>
+      {currentUser?.role === 'admin' && <AdminAttendance />}
+      <div className="w-full">
       <div className="flex flex-col gap-4 sm:flex-row sm:justify-between sm:items-center mb-6">
         <h2 className="text-2xl font-bold">Mon pointage</h2>
         <div className="grid grid-cols-[44px_1fr_44px] items-center gap-2 sm:flex">
@@ -105,9 +105,13 @@ export default function Clocking() {
               const dateKey = formatDate(date);
               const outsideMonth = !dateKey.startsWith(monthStr);
               const canEdit = Boolean(currentUser) && !outsideMonth;
-              const isPresent = Boolean(currentUser && attendance.some(
-                (record) => record.userId === currentUser.id && record.date === dateKey && record.present
-              ));
+              const record = attendance.find((item) => item.userId === currentUser?.id && item.date === dateKey);
+              const isPresent = Boolean(record?.present);
+              const presenceLabel = record?.manualPresent
+                ? 'Présent'
+                : record?.plannedHalfDays
+                  ? `Planning · ${record.plannedHalfDays} demi-journée${record.plannedHalfDays > 1 ? 's' : ''}`
+                  : 'Absent';
               return (
                 <button
                   key={dateKey}
@@ -122,13 +126,14 @@ export default function Clocking() {
                     {date.getDate()}
                   </span>
                   <span className={`h-1.5 w-1.5 rounded-full sm:h-auto sm:w-auto sm:self-start sm:rounded-none sm:bg-transparent sm:text-xs sm:font-medium ${isPresent ? 'bg-green-600 sm:text-green-800' : 'bg-transparent sm:text-gray-400'}`}>
-                    <span className="hidden sm:inline">{isPresent ? 'Présent' : 'Absent'}</span>
+                    <span className="hidden sm:inline">{presenceLabel}</span>
                   </span>
                 </button>
               );
             })}
           </div>
       </div>
-    </div>
+      </div>
+    </>
   );
 }

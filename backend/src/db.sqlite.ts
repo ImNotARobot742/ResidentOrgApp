@@ -126,10 +126,37 @@ async function initializeDatabase() {
       userId INTEGER NOT NULL,
       date TEXT NOT NULL,
       present BOOLEAN NOT NULL DEFAULT TRUE,
+      plannedMorning BOOLEAN NOT NULL DEFAULT FALSE,
+      plannedAfternoon BOOLEAN NOT NULL DEFAULT FALSE,
       FOREIGN KEY (userId) REFERENCES users(id) ON DELETE CASCADE,
       UNIQUE(userId, date)
     )
   `);
+  const attendanceColumns = await allAsync('PRAGMA table_info(attendance)') as { name: string }[];
+  if (!attendanceColumns.some((column) => column.name === 'plannedMorning')) {
+    await runAsync('ALTER TABLE attendance ADD COLUMN plannedMorning BOOLEAN NOT NULL DEFAULT FALSE');
+    await runAsync(
+      `INSERT INTO attendance (userId, date, present, plannedMorning)
+       SELECT userId, date, FALSE,
+              CASE WHEN COUNT(CASE WHEN period = 'morning' THEN 1 END) > 0 THEN TRUE ELSE FALSE END
+       FROM planning_registrations
+       WHERE 1 = 1
+       GROUP BY userId, date
+       ON CONFLICT(userId, date) DO UPDATE SET plannedMorning = excluded.plannedMorning`
+    );
+  }
+  if (!attendanceColumns.some((column) => column.name === 'plannedAfternoon')) {
+    await runAsync('ALTER TABLE attendance ADD COLUMN plannedAfternoon BOOLEAN NOT NULL DEFAULT FALSE');
+    await runAsync(
+      `INSERT INTO attendance (userId, date, present, plannedAfternoon)
+       SELECT userId, date, FALSE,
+              CASE WHEN COUNT(CASE WHEN period = 'afternoon' THEN 1 END) > 0 THEN TRUE ELSE FALSE END
+       FROM planning_registrations
+       WHERE 1 = 1
+       GROUP BY userId, date
+       ON CONFLICT(userId, date) DO UPDATE SET plannedAfternoon = excluded.plannedAfternoon`
+    );
+  }
 
   await runAsync(`
     CREATE TABLE IF NOT EXISTS tools (

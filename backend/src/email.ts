@@ -52,12 +52,14 @@ export async function sendPlanningOverrideEmail({
   date,
   period,
   space,
+  outcome,
 }: {
   email: string;
   name: string;
   date: string;
   period: 'morning' | 'afternoon';
   space: 'wood' | 'metal';
+  outcome: 'overridden' | 'removed';
 }) {
   const host = process.env.SMTP_HOST;
   const from = process.env.SMTP_FROM;
@@ -76,12 +78,19 @@ export async function sendPlanningOverrideEmail({
   });
   const periodLabel = period === 'morning' ? 'le matin' : 'l’après-midi';
   const spaceLabel = space === 'wood' ? 'bois' : 'métal';
+  const removed = outcome === 'removed';
+  const subject = removed
+    ? 'Désinscription du créneau Org’atelier'
+    : 'Capacité de votre créneau Org’atelier dépassée';
+  const message = removed
+    ? 'Vous avez été désinscrit de ce créneau par un administrateur.'
+    : 'Un administrateur a forcé la capacité de ce créneau. Votre inscription est maintenue malgré le dépassement de capacité.';
 
   await transporter.sendMail({
     from: fromName ? { name: fromName, address: user } : user,
     to: email,
-    subject: 'Modification de votre créneau Org’atelier',
-    text: `Bonjour ${name},\n\nUn administrateur a forcé la capacité du créneau ${spaceLabel} pour ${periodLabel} le ${date}. Votre inscription est maintenue, mais le créneau a été dépassé.\n\nL’équipe Org’atelier`,
-    html: `<p>Bonjour ${escapeHtml(name)},</p><p>Un administrateur a forcé la capacité du créneau <strong>${spaceLabel}</strong> pour <strong>${periodLabel}</strong> le <strong>${escapeHtml(date)}</strong>.</p><p>Votre inscription est maintenue, mais le créneau a été dépassé.</p><p>L’équipe Org’atelier</p>`,
+    subject,
+    text: `Bonjour ${name},\n\n${message}\n\nCréneau ${spaceLabel}, ${periodLabel} le ${date}.\n\nL’équipe Org’atelier`,
+    html: `<p>Bonjour ${escapeHtml(name)},</p><p>${message}</p><p>Créneau <strong>${spaceLabel}</strong>, <strong>${periodLabel}</strong> le <strong>${escapeHtml(date)}</strong>.</p><p>L’équipe Org’atelier</p>`,
   });
 }

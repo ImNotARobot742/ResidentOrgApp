@@ -123,6 +123,7 @@ export default function PlanningCalendar() {
   const [wholeDayPeopleCount, setWholeDayPeopleCount] = useState(1);
   const [overrideWholeDay, setOverrideWholeDay] = useState(false);
   const [overrideSlot, setOverrideSlot] = useState(false);
+  const [registrationsToRemove, setRegistrationsToRemove] = useState<number[]>([]);
   const [noteDrafts, setNoteDrafts] = useState<Record<string, string>>({});
   const [peopleDrafts, setPeopleDrafts] = useState<Record<string, number>>({});
   const [saving, setSaving] = useState(false);
@@ -201,6 +202,7 @@ export default function PlanningCalendar() {
     setWholeDay(false);
     setOverrideWholeDay(false);
     setOverrideSlot(false);
+    setRegistrationsToRemove([]);
     setSelectedPeriod(period);
     setSelectedSpace(space);
     setEditingRegistrationId(registrationId);
@@ -210,6 +212,15 @@ export default function PlanningCalendar() {
     setSelectedSpace(space);
     setSelectedPeriod('morning');
     setEditingRegistrationId(null);
+    setRegistrationsToRemove([]);
+  };
+
+  const toggleRegistrationRemoval = (registrationId: number, remove: boolean) => {
+    setRegistrationsToRemove((registrationIds) => (
+      remove
+        ? [...new Set([...registrationIds, registrationId])]
+        : registrationIds.filter((id) => id !== registrationId)
+    ));
   };
 
   const register = async () => {
@@ -228,10 +239,11 @@ export default function PlanningCalendar() {
           slots,
           noteValue,
           requestedWholeDayCount,
-          currentUser.role === 'admin' && overrideWholeDay
+          currentUser.role === 'admin' && overrideWholeDay,
+          registrationsToRemove
         );
-        if (response.data.overridden && !response.data.notificationsSent) {
-          setNotice('La réservation a été forcée, mais un ou plusieurs courriels d’avertissement n’ont pas pu être envoyés.');
+        if (!response.data.notificationsSent) {
+          setNotice('La réservation a été modifiée, mais un ou plusieurs courriels d’avertissement n’ont pas pu être envoyés.');
         }
         setNoteDrafts((drafts) => ({ ...drafts, [wholeDayKey]: '' }));
       } else {
@@ -241,10 +253,11 @@ export default function PlanningCalendar() {
           selectedSpace,
           noteDrafts[noteKey] ?? '',
           peopleDrafts[selectedSlotKey] ?? 1,
-          overrideSlot
+          overrideSlot,
+          registrationsToRemove
         );
-        if (response.data.overridden && !response.data.notificationsSent) {
-          setNotice('La réservation a été forcée, mais le courriel d’avertissement n’a pas pu être envoyé.');
+        if (!response.data.notificationsSent) {
+          setNotice('La réservation a été modifiée, mais un courriel d’avertissement n’a pas pu être envoyé.');
         }
         setNoteDrafts((drafts) => ({ ...drafts, [noteKey]: '' }));
         setPeopleDrafts((drafts) => ({ ...drafts, [selectedSlotKey]: 1 }));
@@ -362,6 +375,7 @@ export default function PlanningCalendar() {
                 setWholeDayPeopleCount(1);
                 setOverrideWholeDay(false);
                 setOverrideSlot(false);
+                setRegistrationsToRemove([]);
                 setNotice('');
               }}
               aria-label={`${date.toLocaleDateString('fr-FR')}. ${accessibleSummary}`}
@@ -431,6 +445,8 @@ export default function PlanningCalendar() {
                       setWholeDay(enabled);
                       setWholeDayPeopleCount(1);
                       setOverrideWholeDay(false);
+                      setOverrideSlot(false);
+                      setRegistrationsToRemove([]);
                       setEditingRegistrationId(null);
                     }}
                     className="h-5 w-5 accent-blue-700"
@@ -444,7 +460,16 @@ export default function PlanningCalendar() {
                     Nombre de personnes
                     <select
                       value={wholeDayPeopleCount}
-                      onChange={(event) => setWholeDayPeopleCount(Number(event.currentTarget.value))}
+                      onChange={(event) => {
+                        const count = Number(event.currentTarget.value);
+                        setWholeDayPeopleCount(count);
+                        const overflowingRegistrationIds = new Set(periods.flatMap(({ value: period }) => (
+                          selectedDay[period][selectedSpace].reduce((sum, registration) => sum + registration.peopleCount, 0) + count > 3
+                            ? selectedDay[period][selectedSpace].map((registration) => registration.id)
+                            : []
+                        )));
+                        setRegistrationsToRemove((ids) => ids.filter((id) => overflowingRegistrationIds.has(id)));
+                      }}
                       className="mt-1 min-h-11 w-full rounded border border-gray-300 bg-white px-3"
                     >
                       {[1, 2, 3].map((count) => (
@@ -456,11 +481,36 @@ export default function PlanningCalendar() {
                     <input
                       type="checkbox"
                       checked={overrideWholeDay}
-                      onChange={(event) => setOverrideWholeDay(event.currentTarget.checked)}
+                      onChange={(event) => {
+                        const enabled = event.currentTarget.checked;
+                        setOverrideWholeDay(enabled);
+                        if (!enabled) setRegistrationsToRemove([]);
+                      }}
                       className="h-5 w-5 accent-amber-700"
                     />
                     Forcer les créneaux complets et avertir les personnes inscrites
                   </label>
+                  {overrideWholeDay && wholeDayCapacityExceeded && (
+                    <fieldset className="rounded border border-gray-200 p-3">
+                      <legend className="px-1 text-sm font-medium text-gray-700">Personnes à désinscrire</legend>
+                      {periods.flatMap(({ value: period, label }) => {
+                        const registrations = selectedDay[period][selectedSpace];
+                        const occupied = registrations.reduce((sum, registration) => sum + registration.peopleCount, 0);
+                        if (occupied + requestedWholeDayCount <= 3) return [];
+                        return registrations.map((registration) => (
+                          <label key={registration.id} className="flex min-h-10 items-center gap-2 text-sm text-gray-700">
+                            <input
+                              type="checkbox"
+                              checked={registrationsToRemove.includes(registration.id)}
+                              onChange={(event) => toggleRegistrationRemoval(registration.id, event.currentTarget.checked)}
+                              className="h-4 w-4 accent-amber-700"
+                            />
+                            Retirer {registration.userName}{registration.peopleCount > 1 ? ` · ${registration.peopleCount} personnes` : ''} ({label.toLowerCase()})
+                          </label>
+                        ));
+                      })}
+                    </fieldset>
+                  )}
                 </div>
               )}
               <section aria-label="Occupation du jour" className="mb-5">
@@ -566,7 +616,9 @@ export default function PlanningCalendar() {
                         type="checkbox"
                         checked={overrideSlot}
                         onChange={(event) => {
-                          setOverrideSlot(event.currentTarget.checked);
+                          const enabled = event.currentTarget.checked;
+                          setOverrideSlot(enabled);
+                          if (!enabled) setRegistrationsToRemove([]);
                           setPeopleDrafts((drafts) => ({ ...drafts, [selectedSlotKey]: 1 }));
                         }}
                         className="h-5 w-5 accent-amber-700"
@@ -583,6 +635,7 @@ export default function PlanningCalendar() {
                         onChange={(event) => {
                           const count = Number(event.currentTarget.value);
                           setPeopleDrafts((drafts) => ({ ...drafts, [selectedSlotKey]: count }));
+                          if (selectedOccupiedCount + count <= 3) setRegistrationsToRemove([]);
                         }}
                         className="mt-1 min-h-11 w-full rounded border border-gray-300 bg-white px-3"
                       >
@@ -591,6 +644,23 @@ export default function PlanningCalendar() {
                         ))}
                       </select>
                     </label>
+                  )}
+                  {!wholeDay && !selectedRegistration && overrideSlot &&
+                    selectedOccupiedCount + (peopleDrafts[selectedSlotKey] ?? 1) > 3 && selectedRegistrations.length > 0 && (
+                    <fieldset className="mb-3 rounded border border-gray-200 p-3">
+                      <legend className="px-1 text-sm font-medium text-gray-700">Personnes à désinscrire</legend>
+                      {selectedRegistrations.map((registration) => (
+                        <label key={registration.id} className="flex min-h-10 items-center gap-2 text-sm text-gray-700">
+                          <input
+                            type="checkbox"
+                            checked={registrationsToRemove.includes(registration.id)}
+                            onChange={(event) => toggleRegistrationRemoval(registration.id, event.currentTarget.checked)}
+                            className="h-4 w-4 accent-amber-700"
+                          />
+                          Retirer {registration.userName}{registration.peopleCount > 1 ? ` · ${registration.peopleCount} personnes` : ''}
+                        </label>
+                      ))}
+                    </fieldset>
                   )}
 
                   <label className="mt-3 block text-sm font-medium text-gray-700">

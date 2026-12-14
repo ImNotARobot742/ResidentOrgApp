@@ -1,5 +1,5 @@
 import axios from 'axios';
-import { ArtisanAttendanceSummary, PlanningDay, PlanningPeriod, PlanningSlotSelection, PlanningSpace, User } from '../../shared/types';
+import { ArtisanAttendanceSummary, Attendance, PlanningDay, PlanningPeriod, PlanningSlotSelection, PlanningSpace, User } from '../../shared/types';
 
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || '/api';
 
@@ -40,7 +40,8 @@ export const addPlanningRegistration = (
   space: PlanningSpace,
   note: string,
   peopleCount: number,
-  override = false
+  override = false,
+  removeRegistrationIds: number[] = []
 ) => api.post<{ overridden: boolean; notificationsSent: boolean }>('/planning/registrations', {
   date,
   period,
@@ -48,19 +49,22 @@ export const addPlanningRegistration = (
   note,
   peopleCount,
   override,
+  removeRegistrationIds,
 });
 export const addPlanningRegistrations = (
   date: string,
   slots: PlanningSlotSelection[],
   note: string,
   peopleCount: number,
-  override = false
+  override = false,
+  removeRegistrationIds: number[] = []
 ) => api.post<{ overridden: boolean; notificationsSent: boolean }>('/planning/registrations/batch', {
   date,
   slots,
   note,
   peopleCount,
   override,
+  removeRegistrationIds,
 });
 export const updatePlanningNote = (id: number, note: string) =>
   api.put(`/planning/registrations/${id}`, { note });
@@ -72,7 +76,7 @@ export const getAttendance = (userId?: number, month?: string) => {
   const params = new URLSearchParams();
   if (userId) params.append('userId', userId.toString());
   if (month) params.append('month', month);
-  return api.get(`/attendance?${params.toString()}`);
+  return api.get<Attendance[]>(`/attendance?${params.toString()}`);
 };
 export const addAttendance = (userId: number, date: string, present: boolean) =>
   api.post('/attendance', { userId, date, present });

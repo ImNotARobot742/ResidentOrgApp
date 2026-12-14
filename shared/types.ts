@@ -44,6 +44,10 @@ export interface Attendance {
   userId: number;
   date: string; // YYYY-MM-DD
   present: boolean;
+  manualPresent: boolean;
+  plannedMorning: boolean;
+  plannedAfternoon: boolean;
+  plannedHalfDays: number;
 }
 
 export interface Tool {

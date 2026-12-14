@@ -5,7 +5,7 @@ Prototype full-stack pour gérer les présences, le pointage et les outils empru
 ## Fonctionnalités
 
 - **Planning des espaces** : Réserver les espaces bois et métal par demi-journée, avec trois personnes maximum par espace; les artisans peuvent réserver toute la journée en menuiserie ou métallerie si les créneaux du matin et de l’après-midi sont disponibles. Les administrateurs peuvent forcer un créneau complet, ce qui envoie un avertissement par courriel aux personnes déjà inscrites.
-- **Pointage** : Marquer les jours où vous étiez présent
+- **Pointage** : Les réservations du planning marquent automatiquement le compte inscrit comme présent; les demi-journées sont cumulées par période et deux demi-journées comptent pour un jour complet. Le pointage manuel reste disponible.
 - **Export CSV** : Exporter le pointage mensuel avec le nombre de jours
 - **Outils empruntés** : Suivre les outils empruntés par l'équipe
 
@@ -141,7 +141,7 @@ Sur Render, SQLite doit être placé sur un disque persistant pour conserver les
 - `DELETE /api/planning/registrations/:id` - Se désinscrire
 
 Chaque espace (bois ou métal) accueille au maximum trois personnes par demi-journée, en comptant les groupes.
-Les administrateurs peuvent réserver toute la journée pour un groupe de 1 à 3 personnes et forcer les créneaux au-delà de cette limite; les personnes déjà inscrites sur chaque créneau dépassé reçoivent alors un courriel d’avertissement.
+Les administrateurs peuvent réserver toute la journée pour un groupe de 1 à 3 personnes et forcer les créneaux au-delà de cette limite. Lors d’une dérogation, ils peuvent garder les inscriptions existantes (les personnes concernées reçoivent un avertissement de dépassement de capacité) ou désinscrire des personnes précises (elles reçoivent un courriel d’annulation).
 
 ### Pointage
 - `GET /api/attendance` - Récupérer le pointage
@@ -150,11 +150,11 @@ Les administrateurs peuvent réserver toute la journée pour un groupe de 1 à 3
 - `GET /api/admin/attendance?month=YYYY-MM` - Résumé des jours complets de tous les artisans (admin)
 - `GET /api/admin/attendance/export/:month` - Export CSV du nom complet et du nombre de jours (admin)
 
-Pour le résumé admin, chaque date pointée comme présente compte comme un jour complet.
+Pour le résumé admin, le pointage manuel compte comme un jour complet. Les demi-journées planifiées sont cumulées sur le mois; seules les paires complètes comptent dans le total.
 - `GET /api/admin/attendance?month=YYYY-MM` - Sommaire mensuel de tous les artisans pour l'admin
 - `GET /api/admin/attendance/export/:month` - Exporter les noms et jours complets des artisans (admin)
 
-Un jour pointé comme présent compte comme un jour complet dans le sommaire admin.
+Le pointage manuel compte comme un jour complet dans le sommaire admin; les demi-journées planifiées sont arrondies à l’entier inférieur après cumul mensuel.
 
 ### Outils
 - `GET /api/tools` - Récupérer tous les outils
