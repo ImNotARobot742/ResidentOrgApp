@@ -4,7 +4,7 @@ Prototype full-stack pour gérer les présences, le pointage et les outils empru
 
 ## Fonctionnalités
 
-- **Planning des espaces** : Réserver les espaces bois et métal par demi-journée, avec trois personnes maximum par espace
+- **Planning des espaces** : Réserver les espaces bois et métal par demi-journée, avec trois personnes maximum par espace; les artisans peuvent réserver toute la journée en menuiserie ou métallerie si les créneaux du matin et de l’après-midi sont disponibles. Les administrateurs peuvent forcer un créneau complet, ce qui envoie un avertissement par courriel aux personnes déjà inscrites.
 - **Pointage** : Marquer les jours où vous étiez présent
 - **Export CSV** : Exporter le pointage mensuel avec le nombre de jours
 - **Outils empruntés** : Suivre les outils empruntés par l'équipe
@@ -141,6 +141,7 @@ Sur Render, SQLite doit être placé sur un disque persistant pour conserver les
 - `DELETE /api/planning/registrations/:id` - Se désinscrire
 
 Chaque espace (bois ou métal) accueille au maximum trois personnes par demi-journée, en comptant les groupes.
+Les administrateurs peuvent forcer une réservation au-delà de cette limite; les personnes déjà inscrites au créneau reçoivent alors un courriel d’avertissement.
 
 ### Pointage
 - `GET /api/attendance` - Récupérer le pointage

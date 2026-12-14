@@ -3,7 +3,7 @@ import { randomBytes } from 'crypto';
 import { getAsync, allAsync, runAsync, withTransaction, isPostgres, isUniqueConstraintError } from './db.js';
 import { AuthUser, requireAuth, requireRole, clearSessionCookie, getSessionToken, setSessionCookie } from './auth.js';
 import { hashPassword, hashSessionToken, verifyPassword } from './passwords.js';
-import { sendAccountSetupEmail } from './email.js';
+import { sendAccountSetupEmail, sendPlanningOverrideEmail } from './email.js';
 
 const router = express.Router();
 const accountRoles = ['artisan', 'institut'] as const;
@@ -360,11 +360,17 @@ router.post('/planning/registrations', async (req: Request, res: Response) => {
   const { date, period, space } = req.body;
   const userId = req.authUser?.id;
   const peopleCount = Number(req.body.peopleCount ?? 1);
+  const override = req.body.override === true;
   const note = typeof req.body.note === 'string' ? req.body.note.trim() : '';
   if (!userId || !validPlanningDate(date) || !Number.isInteger(peopleCount) || peopleCount < 1 || peopleCount > 3 ||
       (req.authUser?.role === 'artisan' && peopleCount !== 1) ||
+      (req.body.override !== undefined && typeof req.body.override !== 'boolean') ||
       !['morning', 'afternoon'].includes(period) || !['wood', 'metal'].includes(space) || note.length > 300) {
     res.status(400).json({ error: 'Inscription invalide.' });
+    return;
+  }
+  if (override && req.authUser?.role !== 'admin') {
+    res.status(403).json({ error: 'Seul un administrateur peut forcer la capacité.' });
     return;
   }
 
@@ -380,19 +386,56 @@ router.post('/planning/registrations', async (req: Request, res: Response) => {
         'SELECT COALESCE(SUM(peopleCount), 0) AS count FROM planning_registrations WHERE date = ? AND period = ? AND space = ?',
         [date, period, space]
       );
-      if (count + peopleCount > 3) return { error: 'Cet espace est déjà complet pour cette période.' };
+      const overridden = count + peopleCount > 3;
+      if (overridden && !override) return { error: 'Cet espace est déjà complet pour cette période.' };
+
+      const affectedUsers = overridden
+        ? await allAsync(
+          `SELECT u.email, u.name
+           FROM planning_registrations pr
+           JOIN users u ON u.id = pr.userId
+           WHERE pr.date = ? AND pr.period = ? AND pr.space = ?`,
+          [date, period, space]
+        ) as { email: string; name: string }[]
+        : [];
 
       const inserted = await runAsync(
         'INSERT INTO planning_registrations (userId, date, period, space, peopleCount, note) VALUES (?, ?, ?, ?, ?, ?)',
         [userId, date, period, space, peopleCount, note || null]
       );
-      return { id: inserted.lastID };
+      return { id: inserted.lastID, overridden, affectedUsers };
     });
     if ('error' in result) {
       res.status(409).json({ error: result.error });
       return;
     }
-    res.status(201).json({ id: result.id, userId, date, period, space, peopleCount, note: note || null });
+    let notificationsSent = true;
+    if (result.overridden) {
+      const notifications = await Promise.allSettled(result.affectedUsers.map((affectedUser) =>
+        sendPlanningOverrideEmail({
+          email: affectedUser.email,
+          name: affectedUser.name,
+          date,
+          period,
+          space,
+        })
+      ));
+      notificationsSent = notifications.every((notification) => notification.status === 'fulfilled');
+      if (!notificationsSent) {
+        console.error('One or more planning override notification emails could not be sent.');
+      }
+    }
+    res.status(201).json({
+      id: result.id,
+      userId,
+      date,
+      period,
+      space,
+      peopleCount,
+      note: note || null,
+      overridden: result.overridden,
+      notificationsSent,
+    });
   } catch (err) {
     res.status(500).json({ error: err });
   }
@@ -426,6 +469,9 @@ router.post('/planning/registrations/batch', async (req: Request, res: Response)
           'SELECT COALESCE(SUM(peopleCount), 0) AS count FROM planning_registrations WHERE date = ? AND period = ? AND space = ?',
           [date, slot.period, slot.space]
         );
+        if (count >= 3) {
+          return { error: `Toute la journée n’est pas disponible : le créneau ${slot.period === 'morning' ? 'du matin' : 'de l’après-midi'} en ${slot.space === 'wood' ? 'bois' : 'métal'} est complet.` };
+        }
         const availableCount = count - (existing?.peopleCount ?? 0);
         if (availableCount + peopleCount > 3) {
           return { error: `Il n’y a pas assez de places pour ${slot.period === 'morning' ? 'le matin' : 'l’après-midi'} en ${slot.space === 'wood' ? 'bois' : 'métal'}.` };

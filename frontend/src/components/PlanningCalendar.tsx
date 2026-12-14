@@ -120,6 +120,7 @@ export default function PlanningCalendar() {
   const [selectedSpace, setSelectedSpace] = useState<PlanningSpace>('wood');
   const [editingRegistrationId, setEditingRegistrationId] = useState<number | null>(null);
   const [wholeDay, setWholeDay] = useState(false);
+  const [overrideSlot, setOverrideSlot] = useState(false);
   const [noteDrafts, setNoteDrafts] = useState<Record<string, string>>({});
   const [peopleDrafts, setPeopleDrafts] = useState<Record<string, number>>({});
   const [saving, setSaving] = useState(false);
@@ -172,12 +173,13 @@ export default function PlanningCalendar() {
   const selectedSlotKey = selectedDate ? getSlotKey(selectedDate, selectedPeriod, selectedSpace) : '';
   const noteKey = `${selectedSlotKey}-${selectedRegistration?.id ?? 'new'}`;
   const selectedOccupiedCount = selectedRegistrations.reduce((sum, item) => sum + item.peopleCount, 0);
+  const wholeDayBlocked = Boolean(selectedDay && periods.some(({ value: period }) =>
+    selectedDay[period][selectedSpace].reduce((sum, registration) => sum + registration.peopleCount, 0) >= 3
+  ));
   const wholeDayKey = selectedDate ? `${selectedDate}-whole-day` : '';
   const ownWholeDayRegistrations = selectedDay
     ? periods.flatMap(({ value: period }) =>
-      spaces.flatMap(({ value: space }) =>
-        selectedDay[period][space].filter((registration) => registration.userId === currentUser?.id)
-      )
+      selectedDay[period][selectedSpace].filter((registration) => registration.userId === currentUser?.id)
     )
     : [];
   const noteValue = wholeDay
@@ -190,9 +192,16 @@ export default function PlanningCalendar() {
     registrationId: number | null = null
   ) => {
     setWholeDay(false);
+    setOverrideSlot(false);
     setSelectedPeriod(period);
     setSelectedSpace(space);
     setEditingRegistrationId(registrationId);
+  };
+
+  const selectWholeDaySpace = (space: PlanningSpace) => {
+    setSelectedSpace(space);
+    setSelectedPeriod('morning');
+    setEditingRegistrationId(null);
   };
 
   const register = async () => {
@@ -201,9 +210,11 @@ export default function PlanningCalendar() {
     setNotice('');
     try {
       if (wholeDay && currentUser.role === 'artisan') {
-        const slots = periods.flatMap(({ value: period }) =>
-          spaces.map(({ value: space }) => ({ period, space }))
-        );
+        if (wholeDayBlocked) {
+          setNotice('Toute la journée n’est pas disponible : au moins un créneau est complet.');
+          return;
+        }
+        const slots = periods.map(({ value: period }) => ({ period, space: selectedSpace }));
         await addPlanningRegistrations(
           selectedDate,
           slots,
@@ -212,13 +223,17 @@ export default function PlanningCalendar() {
         );
         setNoteDrafts((drafts) => ({ ...drafts, [wholeDayKey]: '' }));
       } else {
-        await addPlanningRegistration(
+        const response = await addPlanningRegistration(
           selectedDate,
           selectedPeriod,
           selectedSpace,
           noteDrafts[noteKey] ?? '',
-          peopleDrafts[selectedSlotKey] ?? 1
+          peopleDrafts[selectedSlotKey] ?? 1,
+          overrideSlot
         );
+        if (response.data.overridden && !response.data.notificationsSent) {
+          setNotice('La réservation a été forcée, mais le courriel d’avertissement n’a pas pu être envoyé.');
+        }
         setNoteDrafts((drafts) => ({ ...drafts, [noteKey]: '' }));
         setPeopleDrafts((drafts) => ({ ...drafts, [selectedSlotKey]: 1 }));
       }
@@ -384,8 +399,34 @@ export default function PlanningCalendar() {
               {notice && <p role="status" className="mb-3 rounded border border-red-200 bg-red-50 p-3 text-sm text-red-800">{notice}</p>}
               {!canRegister && <p className="mb-3 text-sm text-gray-600">Consultation uniquement.</p>}
               <section aria-label="Occupation du jour" className="mb-5">
-                <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-                  {periods.flatMap(({ value: period, label: periodLabel }) => spaces.map(({ value: space, label: spaceLabel, icon }) => {
+                <div className={`grid grid-cols-2 gap-2 ${wholeDay ? '' : 'sm:grid-cols-4'}`}>
+                  {wholeDay ? spaces.map(({ value: space, icon }) => {
+                    const morningCount = selectedDay.morning[space].reduce((sum, registration) => sum + registration.peopleCount, 0);
+                    const afternoonCount = selectedDay.afternoon[space].reduce((sum, registration) => sum + registration.peopleCount, 0);
+                    const blocked = morningCount >= 3 || afternoonCount >= 3;
+                    const selected = selectedSpace === space;
+                    return (
+                      <button
+                        key={space}
+                        type="button"
+                        disabled={blocked}
+                        onClick={() => selectWholeDaySpace(space)}
+                        aria-pressed={selected}
+                        className={`min-h-24 rounded border p-3 text-left disabled:cursor-not-allowed disabled:opacity-50 ${selected ? 'border-blue-500 bg-blue-50' : 'border-gray-200 bg-white'}`}
+                      >
+                        <span className="flex items-center gap-2 font-semibold">
+                          <span aria-hidden="true">{icon}</span>
+                          {space === 'wood' ? 'Menuiserie' : 'Métallerie'}
+                        </span>
+                        <span className="mt-2 block text-sm text-gray-600">
+                          Matin {morningCount}/3 · Après-midi {afternoonCount}/3
+                        </span>
+                        <span className="mt-1 block text-xs text-gray-500">
+                          {blocked ? 'Complet pour au moins une demi-journée' : 'Toute la journée'}
+                        </span>
+                      </button>
+                    );
+                  }) : periods.flatMap(({ value: period, label: periodLabel }) => spaces.map(({ value: space, label: spaceLabel, icon }) => {
                     const registrations = selectedDay[period][space];
                     const occupied = registrations.reduce((sum, registration) => sum + registration.peopleCount, 0);
                     const selected = selectedPeriod === period && selectedSpace === space;
@@ -437,11 +478,28 @@ export default function PlanningCalendar() {
                       Toute la journée
                     </label>
                   )}
+                  {currentUser?.role === 'artisan' && wholeDay && wholeDayBlocked && (
+                    <p className="mb-3 text-sm text-amber-800" role="status">
+                      Cette option est complète pour au moins une demi-journée.
+                    </p>
+                  )}
 
                   {!wholeDay && selectedRegistration?.peopleCount && selectedRegistration.peopleCount > 1 && (
                     <p className="mb-3 text-xs text-gray-600">Réservation de groupe · {selectedRegistration.peopleCount} personnes</p>
                   )}
-                  {!wholeDay && !selectedRegistration && canReserveForGroup && selectedOccupiedCount < 3 && (
+                  {!wholeDay && !selectedRegistration && currentUser?.role === 'admin' && selectedOccupiedCount >= 3 && (
+                    <label className="mb-3 flex min-h-11 items-center gap-3 rounded border border-amber-300 bg-amber-50 px-3 text-sm font-semibold text-amber-900">
+                      <input
+                        type="checkbox"
+                        checked={overrideSlot}
+                        onChange={(event) => setOverrideSlot(event.currentTarget.checked)}
+                        className="h-5 w-5 accent-amber-700"
+                      />
+                      Forcer ce créneau et avertir les personnes inscrites
+                    </label>
+                  )}
+                  {!wholeDay && !selectedRegistration && canReserveForGroup &&
+                    (selectedOccupiedCount < 3 || overrideSlot) && (
                     <label className={`mb-3 block text-sm font-medium ${currentUser?.role === 'institut' ? 'rounded bg-blue-50 p-3 text-blue-900' : 'text-gray-700'}`}>
                       {currentUser?.role === 'institut' ? 'Réservation de groupe · nombre de personnes' : 'Nombre de personnes'}
                       <select
@@ -452,7 +510,7 @@ export default function PlanningCalendar() {
                         }}
                         className="mt-1 min-h-11 w-full rounded border border-gray-300 bg-white px-3"
                       >
-                        {Array.from({ length: 3 - selectedOccupiedCount }, (_, index) => index + 1).map((count) => (
+                        {Array.from({ length: overrideSlot ? 3 : 3 - selectedOccupiedCount }, (_, index) => index + 1).map((count) => (
                           <option key={count} value={count}>{count} personne{count > 1 ? 's' : ''}</option>
                         ))}
                       </select>
@@ -479,7 +537,7 @@ export default function PlanningCalendar() {
 
                   <div className="mt-3 flex flex-col gap-2 sm:flex-row">
                     {wholeDay ? (
-                      <button type="button" disabled={saving} onClick={() => void register()} className="min-h-11 w-full rounded bg-green-700 px-3 text-sm font-semibold text-white hover:bg-green-800 disabled:opacity-50">
+                      <button type="button" disabled={saving || wholeDayBlocked} onClick={() => void register()} className="min-h-11 w-full rounded bg-green-700 px-3 text-sm font-semibold text-white hover:bg-green-800 disabled:opacity-50">
                         Appliquer à toute la journée
                       </button>
                     ) : selectedRegistration ? (
@@ -487,11 +545,11 @@ export default function PlanningCalendar() {
                         <button type="button" disabled={saving} onClick={() => void saveNote(selectedRegistration)} className="min-h-11 flex-1 rounded bg-blue-700 px-3 text-sm font-semibold text-white hover:bg-blue-800 disabled:opacity-50">Enregistrer le commentaire</button>
                         <button type="button" disabled={saving} onClick={() => void withdraw(selectedRegistration)} className="min-h-11 rounded border border-gray-300 px-3 text-sm font-semibold text-gray-700 hover:bg-gray-100 disabled:opacity-50">Se désinscrire</button>
                       </>
-                    ) : selectedOccupiedCount >= 3 ? (
+                    ) : selectedOccupiedCount >= 3 && !overrideSlot ? (
                       <p className="py-2 text-sm font-medium text-gray-600">Espace complet pour cette demi-journée.</p>
                     ) : (
                       <button type="button" disabled={saving} onClick={() => void register()} className="min-h-11 w-full rounded bg-green-700 px-3 text-sm font-semibold text-white hover:bg-green-800 disabled:opacity-50">
-                        {currentUser?.role === 'institut' ? 'Réserver pour le groupe' : 'M’inscrire'}
+                        {overrideSlot ? 'Forcer la réservation' : currentUser?.role === 'institut' ? 'Réserver pour le groupe' : 'M’inscrire'}
                       </button>
                     )}
                   </div>

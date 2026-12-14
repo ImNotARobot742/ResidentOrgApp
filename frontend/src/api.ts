@@ -39,8 +39,16 @@ export const addPlanningRegistration = (
   period: PlanningPeriod,
   space: PlanningSpace,
   note: string,
-  peopleCount: number
-) => api.post('/planning/registrations', { date, period, space, note, peopleCount });
+  peopleCount: number,
+  override = false
+) => api.post<{ overridden: boolean; notificationsSent: boolean }>('/planning/registrations', {
+  date,
+  period,
+  space,
+  note,
+  peopleCount,
+  override,
+});
 export const addPlanningRegistrations = (
   date: string,
   slots: PlanningSlotSelection[],
