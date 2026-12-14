@@ -165,9 +165,4 @@ Un jour pointé comme présent compte comme un jour complet dans le sommaire adm
 - `PUT /api/tool-borrows/:id/return` - Restituer un outil
 
 ## Notes
-
-- Les autorisations sont contrôlées par rôle dans l'API : admin, artisan et institut
-- Les mots de passe ne sont jamais stockés en clair
-- Les anciennes données de présence sont supprimées au démarrage; le planning utilise désormais les inscriptions par jour, demi-journée et espace
-- La première initialisation du nouveau schéma POC recrée la base et supprime les anciennes données de démonstration
-- La base SQLite est stockée dans `backend/app.db`.
+ajouter check lecture de mdp 

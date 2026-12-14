@@ -649,7 +649,7 @@ router.get('/tools', requireRole('admin', 'artisan'), async (req: Request, res: 
   }
 });
 
-router.post('/tools', requireRole('admin'), async (req: Request, res: Response) => {
+router.post('/tools', async (req: Request, res: Response) => {
   try {
     const { name } = req.body;
     const result = await runAsync('INSERT INTO tools (name, available) VALUES (?, TRUE)', [name]);
@@ -718,7 +718,7 @@ router.put('/tool-borrows/:id/return', requireRole('admin', 'artisan'), async (r
   }
 });
 
-router.delete('/tools/:id', requireRole('admin'), async (req: Request, res: Response) => {
+router.delete('/tools/:id', async (req: Request, res: Response) => {
   try {
     const { id } = req.params;
     await runAsync('DELETE FROM tools WHERE id = ?', [id]);

@@ -7,6 +7,7 @@ import type {
 } from '../../../shared/types';
 import {
   addPlanningRegistration,
+  addPlanningRegistrations,
   deletePlanningRegistration,
   getPlanning,
   updatePlanningNote,
@@ -118,6 +119,7 @@ export default function PlanningCalendar() {
   const [selectedPeriod, setSelectedPeriod] = useState<PlanningPeriod>('morning');
   const [selectedSpace, setSelectedSpace] = useState<PlanningSpace>('wood');
   const [editingRegistrationId, setEditingRegistrationId] = useState<number | null>(null);
+  const [wholeDay, setWholeDay] = useState(false);
   const [noteDrafts, setNoteDrafts] = useState<Record<string, string>>({});
   const [peopleDrafts, setPeopleDrafts] = useState<Record<string, number>>({});
   const [saving, setSaving] = useState(false);
@@ -170,13 +172,24 @@ export default function PlanningCalendar() {
   const selectedSlotKey = selectedDate ? getSlotKey(selectedDate, selectedPeriod, selectedSpace) : '';
   const noteKey = `${selectedSlotKey}-${selectedRegistration?.id ?? 'new'}`;
   const selectedOccupiedCount = selectedRegistrations.reduce((sum, item) => sum + item.peopleCount, 0);
-  const noteValue = noteDrafts[noteKey] ?? selectedRegistration?.note ?? '';
+  const wholeDayKey = selectedDate ? `${selectedDate}-whole-day` : '';
+  const ownWholeDayRegistrations = selectedDay
+    ? periods.flatMap(({ value: period }) =>
+      spaces.flatMap(({ value: space }) =>
+        selectedDay[period][space].filter((registration) => registration.userId === currentUser?.id)
+      )
+    )
+    : [];
+  const noteValue = wholeDay
+    ? noteDrafts[wholeDayKey] ?? (ownWholeDayRegistrations[0]?.note ?? '')
+    : noteDrafts[noteKey] ?? selectedRegistration?.note ?? '';
 
   const selectSlot = (
     period: PlanningPeriod,
     space: PlanningSpace,
     registrationId: number | null = null
   ) => {
+    setWholeDay(false);
     setSelectedPeriod(period);
     setSelectedSpace(space);
     setEditingRegistrationId(registrationId);
@@ -187,15 +200,28 @@ export default function PlanningCalendar() {
     setSaving(true);
     setNotice('');
     try {
-      await addPlanningRegistration(
-        selectedDate,
-        selectedPeriod,
-        selectedSpace,
-        noteDrafts[noteKey] ?? '',
-        peopleDrafts[selectedSlotKey] ?? 1
-      );
-      setNoteDrafts((drafts) => ({ ...drafts, [noteKey]: '' }));
-      setPeopleDrafts((drafts) => ({ ...drafts, [selectedSlotKey]: 1 }));
+      if (wholeDay && currentUser.role === 'artisan') {
+        const slots = periods.flatMap(({ value: period }) =>
+          spaces.map(({ value: space }) => ({ period, space }))
+        );
+        await addPlanningRegistrations(
+          selectedDate,
+          slots,
+          noteValue,
+          1
+        );
+        setNoteDrafts((drafts) => ({ ...drafts, [wholeDayKey]: '' }));
+      } else {
+        await addPlanningRegistration(
+          selectedDate,
+          selectedPeriod,
+          selectedSpace,
+          noteDrafts[noteKey] ?? '',
+          peopleDrafts[selectedSlotKey] ?? 1
+        );
+        setNoteDrafts((drafts) => ({ ...drafts, [noteKey]: '' }));
+        setPeopleDrafts((drafts) => ({ ...drafts, [selectedSlotKey]: 1 }));
+      }
       await loadPlanning();
     } catch (error) {
       setNotice(getErrorMessage(error));
@@ -297,6 +323,7 @@ export default function PlanningCalendar() {
                 setSelectedPeriod('morning');
                 setSelectedSpace('wood');
                 setEditingRegistrationId(null);
+                setWholeDay(false);
                 setNotice('');
               }}
               aria-label={`${date.toLocaleDateString('fr-FR')}. ${accessibleSummary}`}
@@ -396,46 +423,26 @@ export default function PlanningCalendar() {
 
               {canRegister && (
                 <section className="border-t border-gray-200 pt-4">
-                  <h4 className="mb-3 font-semibold">{selectedRegistration ? `Inscription · ${selectedRegistration.userName}` : 'Nouvelle inscription'}</h4>
-
-                  {currentUser?.role === 'admin' && selectedRegistrations.length > 0 && (
-                    <div className="mb-3 flex flex-wrap gap-2" aria-label="Choisir une inscription à modifier">
-                      {selectedRegistrations.map((registration) => (
-                        <button
-                          key={registration.id}
-                          type="button"
-                          aria-pressed={selectedRegistration?.id === registration.id}
-                          onClick={() => setEditingRegistrationId(registration.id)}
-                          className={`min-h-9 rounded border px-2 text-xs font-medium ${selectedRegistration?.id === registration.id ? 'border-blue-600 bg-blue-50 text-blue-800' : 'border-gray-300 text-gray-700'}`}
-                        >
-                          {registration.userName}
-                        </button>
-                      ))}
-                    </div>
+                  {currentUser?.role === 'artisan' && (
+                    <label className="mb-3 flex min-h-11 items-center gap-3 rounded border border-gray-200 bg-gray-50 px-3 text-sm font-semibold text-gray-800">
+                      <input
+                        type="checkbox"
+                        checked={wholeDay}
+                        onChange={(event) => {
+                          setWholeDay(event.currentTarget.checked);
+                          setEditingRegistrationId(null);
+                        }}
+                        className="h-5 w-5 accent-blue-700"
+                      />
+                      Toute la journée
+                    </label>
                   )}
 
-                  <div role="group" aria-label="Choisir un créneau" className="grid grid-cols-2 gap-2">
-                    {periods.flatMap(({ value: period, label: periodLabel }) => spaces.map(({ value: space, label: spaceLabel, icon }) => {
-                      const selected = selectedPeriod === period && selectedSpace === space;
-                      return (
-                        <button
-                          key={`${period}-${space}`}
-                          type="button"
-                          aria-pressed={selected}
-                          onClick={() => selectSlot(period, space)}
-                          className={`min-h-11 rounded border px-2 text-sm font-semibold ${selected ? 'border-blue-600 bg-blue-50 text-blue-800' : 'border-gray-300 text-gray-700 hover:bg-gray-50'}`}
-                        >
-                          {periodLabel} · <span aria-hidden="true">{icon}</span> {spaceLabel}
-                        </button>
-                      );
-                    }))}
-                  </div>
-
-                  {selectedRegistration?.peopleCount && selectedRegistration.peopleCount > 1 && (
-                    <p className="mt-3 text-xs text-gray-600">Réservation de groupe · {selectedRegistration.peopleCount} personnes</p>
+                  {!wholeDay && selectedRegistration?.peopleCount && selectedRegistration.peopleCount > 1 && (
+                    <p className="mb-3 text-xs text-gray-600">Réservation de groupe · {selectedRegistration.peopleCount} personnes</p>
                   )}
-                  {!selectedRegistration && canReserveForGroup && selectedOccupiedCount < 3 && (
-                    <label className={`mt-3 block text-sm font-medium ${currentUser?.role === 'institut' ? 'rounded bg-blue-50 p-3 text-blue-900' : 'text-gray-700'}`}>
+                  {!wholeDay && !selectedRegistration && canReserveForGroup && selectedOccupiedCount < 3 && (
+                    <label className={`mb-3 block text-sm font-medium ${currentUser?.role === 'institut' ? 'rounded bg-blue-50 p-3 text-blue-900' : 'text-gray-700'}`}>
                       {currentUser?.role === 'institut' ? 'Réservation de groupe · nombre de personnes' : 'Nombre de personnes'}
                       <select
                         value={peopleDrafts[selectedSlotKey] ?? 1}
@@ -453,14 +460,17 @@ export default function PlanningCalendar() {
                   )}
 
                   <label className="mt-3 block text-sm font-medium text-gray-700">
-                    Commentaire pour cette réservation
+                    {wholeDay ? 'Commentaire pour toute la journée' : 'Commentaire pour cette réservation'}
                     <textarea
                       rows={2}
                       maxLength={300}
                       value={noteValue}
                       onChange={(event) => {
                         const value = event.currentTarget.value;
-                        setNoteDrafts((drafts) => ({ ...drafts, [noteKey]: value }));
+                        setNoteDrafts((drafts) => ({
+                          ...drafts,
+                          [wholeDay ? wholeDayKey : noteKey]: value,
+                        }));
                       }}
                       placeholder="Commentaire facultatif"
                       className="mt-1 w-full resize-y rounded border border-gray-300 p-2 text-sm focus:border-blue-600 focus:outline-none focus:ring-1 focus:ring-blue-600"
@@ -468,7 +478,11 @@ export default function PlanningCalendar() {
                   </label>
 
                   <div className="mt-3 flex flex-col gap-2 sm:flex-row">
-                    {selectedRegistration ? (
+                    {wholeDay ? (
+                      <button type="button" disabled={saving} onClick={() => void register()} className="min-h-11 w-full rounded bg-green-700 px-3 text-sm font-semibold text-white hover:bg-green-800 disabled:opacity-50">
+                        Appliquer à toute la journée
+                      </button>
+                    ) : selectedRegistration ? (
                       <>
                         <button type="button" disabled={saving} onClick={() => void saveNote(selectedRegistration)} className="min-h-11 flex-1 rounded bg-blue-700 px-3 text-sm font-semibold text-white hover:bg-blue-800 disabled:opacity-50">Enregistrer le commentaire</button>
                         <button type="button" disabled={saving} onClick={() => void withdraw(selectedRegistration)} className="min-h-11 rounded border border-gray-300 px-3 text-sm font-semibold text-gray-700 hover:bg-gray-100 disabled:opacity-50">Se désinscrire</button>
