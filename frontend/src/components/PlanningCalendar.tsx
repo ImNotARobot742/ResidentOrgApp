@@ -340,6 +340,13 @@ export default function PlanningCalendar() {
           const accessibleSummary = periods.map(({ value, label }) => (
             `${label}: bois ${day[value].wood.reduce((sum, item) => sum + item.peopleCount, 0)}/3, métal ${day[value].metal.reduce((sum, item) => sum + item.peopleCount, 0)}/3`
           )).join('; ');
+          const ownSlot = currentUser
+            ? periods.flatMap(({ value: period }) => spaces.map(({ value: space }) => ({
+              period,
+              space,
+              hasOwnRegistration: day[period][space].some((registration) => registration.userId === currentUser.id),
+            }))).find((slot) => slot.hasOwnRegistration)
+            : undefined;
 
           return (
             <button
@@ -348,8 +355,8 @@ export default function PlanningCalendar() {
               onClick={() => {
                 if (outsideMonth) setAnchorDate(new Date(date.getFullYear(), date.getMonth(), 1));
                 setSelectedDate(dateKey);
-                setSelectedPeriod('morning');
-                setSelectedSpace('wood');
+                setSelectedPeriod(ownSlot?.period ?? 'morning');
+                setSelectedSpace(ownSlot?.space ?? 'wood');
                 setEditingRegistrationId(null);
                 setWholeDay(false);
                 setWholeDayPeopleCount(1);
@@ -493,8 +500,19 @@ export default function PlanningCalendar() {
                     const occupied = registrations.reduce((sum, registration) => sum + registration.peopleCount, 0);
                     const selected = selectedPeriod === period && selectedSpace === space;
                     return (
-                      <section key={`${period}-${space}`} className={`min-w-0 rounded border p-2 ${selected ? 'border-blue-500 bg-blue-50' : 'border-gray-200 bg-white'}`}>
-                        <button type="button" onClick={() => selectSlot(period, space)} className="flex min-h-10 w-full items-center justify-between gap-1 text-left">
+                      <section
+                        key={`${period}-${space}`}
+                        onClick={() => selectSlot(period, space)}
+                        className={`min-w-0 cursor-pointer rounded border p-2 ${selected ? 'border-blue-500 bg-blue-50' : 'border-gray-200 bg-white'}`}
+                      >
+                        <button
+                          type="button"
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            selectSlot(period, space);
+                          }}
+                          className="flex min-h-10 w-full items-center justify-between gap-1 text-left"
+                        >
                           <span className="truncate text-xs font-semibold sm:text-sm">{periodLabel} · <span aria-hidden="true">{icon}</span> {spaceLabel}</span>
                           <span className="shrink-0 text-xs font-semibold text-gray-500">{occupied}/3</span>
                         </button>
@@ -503,7 +521,14 @@ export default function PlanningCalendar() {
                             {registrations.map((registration) => (
                               <li key={registration.id}>
                                 {currentUser?.role === 'admin' ? (
-                                  <button type="button" onClick={() => selectSlot(period, space, registration.id)} className="flex w-full items-center gap-1 truncate text-left text-xs hover:underline">
+                                  <button
+                                    type="button"
+                                    onClick={(event) => {
+                                      event.stopPropagation();
+                                      selectSlot(period, space, registration.id);
+                                    }}
+                                    className="flex w-full items-center gap-1 truncate text-left text-xs hover:underline"
+                                  >
                                     <span aria-hidden="true" className="h-2 w-2 shrink-0 rounded-full" style={{ backgroundColor: registration.color }} />
                                     <span className="truncate">{registration.userName}{registration.peopleCount > 1 ? ` ×${registration.peopleCount}` : ''}</span>
                                   </button>
@@ -535,15 +560,18 @@ export default function PlanningCalendar() {
                   {!wholeDay && selectedRegistration?.peopleCount && selectedRegistration.peopleCount > 1 && (
                     <p className="mb-3 text-xs text-gray-600">Réservation de groupe · {selectedRegistration.peopleCount} personnes</p>
                   )}
-                  {!wholeDay && !selectedRegistration && currentUser?.role === 'admin' && selectedOccupiedCount >= 3 && (
+                  {!wholeDay && !selectedRegistration && currentUser?.role === 'admin' && (
                     <label className="mb-3 flex min-h-11 items-center gap-3 rounded border border-amber-300 bg-amber-50 px-3 text-sm font-semibold text-amber-900">
                       <input
                         type="checkbox"
                         checked={overrideSlot}
-                        onChange={(event) => setOverrideSlot(event.currentTarget.checked)}
+                        onChange={(event) => {
+                          setOverrideSlot(event.currentTarget.checked);
+                          setPeopleDrafts((drafts) => ({ ...drafts, [selectedSlotKey]: 1 }));
+                        }}
                         className="h-5 w-5 accent-amber-700"
                       />
-                      Forcer ce créneau et avertir les personnes inscrites
+                      Forcer la capacité et avertir les personnes inscrites
                     </label>
                   )}
                   {!wholeDay && !selectedRegistration && canReserveForGroup &&
@@ -591,7 +619,7 @@ export default function PlanningCalendar() {
                     ) : selectedRegistration ? (
                       <>
                         <button type="button" disabled={saving} onClick={() => void saveNote(selectedRegistration)} className="min-h-11 flex-1 rounded bg-blue-700 px-3 text-sm font-semibold text-white hover:bg-blue-800 disabled:opacity-50">Enregistrer le commentaire</button>
-                        <button type="button" disabled={saving} onClick={() => void withdraw(selectedRegistration)} className="min-h-11 rounded border border-gray-300 px-3 text-sm font-semibold text-gray-700 hover:bg-gray-100 disabled:opacity-50">Se désinscrire</button>
+                        <button type="button" disabled={saving} onClick={() => void withdraw(selectedRegistration)} className="min-h-11 rounded border border-gray-300 px-3 text-sm font-semibold text-gray-700 hover:bg-gray-100 disabled:opacity-50">Annuler la réservation</button>
                       </>
                     ) : selectedOccupiedCount >= 3 && !overrideSlot ? (
                       <p className="py-2 text-sm font-medium text-gray-600">Espace complet pour cette demi-journée.</p>
