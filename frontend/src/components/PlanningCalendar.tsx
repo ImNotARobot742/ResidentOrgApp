@@ -129,6 +129,7 @@ export default function PlanningCalendar() {
   const calendarDates = getCalendarDates(anchorDate);
   const canRegister = Boolean(currentUser);
   const canReserveForGroup = currentUser?.role === 'institut' || currentUser?.role === 'admin';
+  const canSelectWholeDay = currentUser?.role === 'artisan' || currentUser?.role === 'admin';
 
   const loadPlanning = async () => {
     const response = await getPlanning(monthString);
@@ -209,7 +210,7 @@ export default function PlanningCalendar() {
     setSaving(true);
     setNotice('');
     try {
-      if (wholeDay && currentUser.role === 'artisan') {
+      if (wholeDay && canSelectWholeDay) {
         if (wholeDayBlocked) {
           setNotice('Toute la journée n’est pas disponible : au moins un créneau est complet.');
           return;
@@ -338,7 +339,8 @@ export default function PlanningCalendar() {
                 setSelectedPeriod('morning');
                 setSelectedSpace('wood');
                 setEditingRegistrationId(null);
-                setWholeDay(false);
+                setWholeDay(currentUser?.role === 'artisan' || currentUser?.role === 'admin');
+                setOverrideSlot(false);
                 setNotice('');
               }}
               aria-label={`${date.toLocaleDateString('fr-FR')}. ${accessibleSummary}`}
@@ -398,6 +400,20 @@ export default function PlanningCalendar() {
             <div className="overflow-y-auto overscroll-contain px-4 py-4 sm:px-6">
               {notice && <p role="status" className="mb-3 rounded border border-red-200 bg-red-50 p-3 text-sm text-red-800">{notice}</p>}
               {!canRegister && <p className="mb-3 text-sm text-gray-600">Consultation uniquement.</p>}
+              {canSelectWholeDay && (
+                <label className="mb-3 flex min-h-11 items-center gap-3 rounded border border-gray-200 bg-gray-50 px-3 text-sm font-semibold text-gray-800">
+                  <input
+                    type="checkbox"
+                    checked={wholeDay}
+                    onChange={(event) => {
+                      setWholeDay(event.currentTarget.checked);
+                      setEditingRegistrationId(null);
+                    }}
+                    className="h-5 w-5 accent-blue-700"
+                  />
+                  Toute la journée
+                </label>
+              )}
               <section aria-label="Occupation du jour" className="mb-5">
                 <div className={`grid grid-cols-2 gap-2 ${wholeDay ? '' : 'sm:grid-cols-4'}`}>
                   {wholeDay ? spaces.map(({ value: space, icon }) => {
@@ -464,21 +480,7 @@ export default function PlanningCalendar() {
 
               {canRegister && (
                 <section className="border-t border-gray-200 pt-4">
-                  {currentUser?.role === 'artisan' && (
-                    <label className="mb-3 flex min-h-11 items-center gap-3 rounded border border-gray-200 bg-gray-50 px-3 text-sm font-semibold text-gray-800">
-                      <input
-                        type="checkbox"
-                        checked={wholeDay}
-                        onChange={(event) => {
-                          setWholeDay(event.currentTarget.checked);
-                          setEditingRegistrationId(null);
-                        }}
-                        className="h-5 w-5 accent-blue-700"
-                      />
-                      Toute la journée
-                    </label>
-                  )}
-                  {currentUser?.role === 'artisan' && wholeDay && wholeDayBlocked && (
+                  {canSelectWholeDay && wholeDay && wholeDayBlocked && (
                     <p className="mb-3 text-sm text-amber-800" role="status">
                       Cette option est complète pour au moins une demi-journée.
                     </p>
