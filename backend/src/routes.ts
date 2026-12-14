@@ -980,8 +980,25 @@ router.delete('/tools/:id', async (req: Request, res: Response) => {
       res.status(400).json({ error: 'Outil invalide.' });
       return;
     }
-    const result = await runAsync('UPDATE tools SET listed = FALSE WHERE id = ? AND listed = TRUE', [id]);
+    const result = await runAsync(
+      `UPDATE tools
+       SET listed = FALSE
+       WHERE id = ? AND listed = TRUE
+         AND NOT EXISTS (
+           SELECT 1 FROM tool_borrows
+           WHERE toolId = ? AND returnDate IS NULL
+         )`,
+      [id, id]
+    );
     if (!result.changes) {
+      const activeBorrow = await getAsync(
+        'SELECT id FROM tool_borrows WHERE toolId = ? AND returnDate IS NULL',
+        [id]
+      );
+      if (activeBorrow) {
+        res.status(409).json({ error: 'Impossible de retirer un outil actuellement emprunté.' });
+        return;
+      }
       res.status(404).json({ error: 'Outil introuvable.' });
       return;
     }

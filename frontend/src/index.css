@@ -25,6 +25,7 @@ html.dark .bg-blue-50 { background-color: #172554; }
 html.dark .bg-green-50 { background-color: #052E2B; }
 html.dark .bg-green-100 { background-color: #064E3B; }
 html.dark .bg-red-50 { background-color: #450A0A; }
+html.dark .bg-yellow-50 { background-color: #422006; }
 
 html.dark .text-gray-900,
 html.dark .text-gray-800,
@@ -41,12 +42,16 @@ html.dark .text-red-800 { color: #FECACA; }
 html.dark .border-gray-100,
 html.dark .border-gray-200,
 html.dark .border-gray-300 { border-color: #4B5563; }
+html.dark .border-green-200 { border-color: #065F46; }
+html.dark .border-red-200 { border-color: #7F1D1D; }
+html.dark .border-yellow-200 { border-color: #854D0E; }
 html.dark .ring-gray-200 { --tw-ring-color: #4B5563; }
 
 html.dark .hover\:bg-gray-50:hover,
 html.dark .hover\:bg-gray-100:hover { background-color: #374151; }
 html.dark .hover\:bg-gray-200:hover,
 html.dark .hover\:bg-gray-300:hover { background-color: #4B5563; }
+html.dark .hover\:bg-gray-400:hover { background-color: #6B7280; }
 html.dark .hover\:bg-blue-50:hover { background-color: #1E3A8A; }
 
 html.dark input:not([type='color']),
