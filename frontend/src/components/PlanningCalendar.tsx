@@ -120,6 +120,8 @@ export default function PlanningCalendar() {
   const [selectedSpace, setSelectedSpace] = useState<PlanningSpace>('wood');
   const [editingRegistrationId, setEditingRegistrationId] = useState<number | null>(null);
   const [wholeDay, setWholeDay] = useState(false);
+  const [wholeDayPeopleCount, setWholeDayPeopleCount] = useState(1);
+  const [overrideWholeDay, setOverrideWholeDay] = useState(false);
   const [overrideSlot, setOverrideSlot] = useState(false);
   const [noteDrafts, setNoteDrafts] = useState<Record<string, string>>({});
   const [peopleDrafts, setPeopleDrafts] = useState<Record<string, number>>({});
@@ -174,9 +176,13 @@ export default function PlanningCalendar() {
   const selectedSlotKey = selectedDate ? getSlotKey(selectedDate, selectedPeriod, selectedSpace) : '';
   const noteKey = `${selectedSlotKey}-${selectedRegistration?.id ?? 'new'}`;
   const selectedOccupiedCount = selectedRegistrations.reduce((sum, item) => sum + item.peopleCount, 0);
-  const wholeDayBlocked = Boolean(selectedDay && periods.some(({ value: period }) =>
-    selectedDay[period][selectedSpace].reduce((sum, registration) => sum + registration.peopleCount, 0) >= 3
+  const requestedWholeDayCount = currentUser?.role === 'admin' ? wholeDayPeopleCount : 1;
+  const wholeDayCapacityExceeded = Boolean(selectedDay && periods.some(({ value: period }) =>
+    selectedDay[period][selectedSpace].reduce((sum, registration) => sum + registration.peopleCount, 0) +
+      requestedWholeDayCount > 3
   ));
+  const wholeDayBlocked = wholeDayCapacityExceeded &&
+    !(currentUser?.role === 'admin' && overrideWholeDay);
   const wholeDayKey = selectedDate ? `${selectedDate}-whole-day` : '';
   const ownWholeDayRegistrations = selectedDay
     ? periods.flatMap(({ value: period }) =>
@@ -193,6 +199,7 @@ export default function PlanningCalendar() {
     registrationId: number | null = null
   ) => {
     setWholeDay(false);
+    setOverrideWholeDay(false);
     setOverrideSlot(false);
     setSelectedPeriod(period);
     setSelectedSpace(space);
@@ -216,12 +223,16 @@ export default function PlanningCalendar() {
           return;
         }
         const slots = periods.map(({ value: period }) => ({ period, space: selectedSpace }));
-        await addPlanningRegistrations(
+        const response = await addPlanningRegistrations(
           selectedDate,
           slots,
           noteValue,
-          1
+          requestedWholeDayCount,
+          currentUser.role === 'admin' && overrideWholeDay
         );
+        if (response.data.overridden && !response.data.notificationsSent) {
+          setNotice('La réservation a été forcée, mais un ou plusieurs courriels d’avertissement n’ont pas pu être envoyés.');
+        }
         setNoteDrafts((drafts) => ({ ...drafts, [wholeDayKey]: '' }));
       } else {
         const response = await addPlanningRegistration(
@@ -239,6 +250,7 @@ export default function PlanningCalendar() {
         setPeopleDrafts((drafts) => ({ ...drafts, [selectedSlotKey]: 1 }));
       }
       await loadPlanning();
+      setSelectedDate(null);
     } catch (error) {
       setNotice(getErrorMessage(error));
     } finally {
@@ -339,7 +351,9 @@ export default function PlanningCalendar() {
                 setSelectedPeriod('morning');
                 setSelectedSpace('wood');
                 setEditingRegistrationId(null);
-                setWholeDay(currentUser?.role === 'artisan' || currentUser?.role === 'admin');
+                setWholeDay(false);
+                setWholeDayPeopleCount(1);
+                setOverrideWholeDay(false);
                 setOverrideSlot(false);
                 setNotice('');
               }}
@@ -406,7 +420,10 @@ export default function PlanningCalendar() {
                     type="checkbox"
                     checked={wholeDay}
                     onChange={(event) => {
-                      setWholeDay(event.currentTarget.checked);
+                      const enabled = event.currentTarget.checked;
+                      setWholeDay(enabled);
+                      setWholeDayPeopleCount(1);
+                      setOverrideWholeDay(false);
                       setEditingRegistrationId(null);
                     }}
                     className="h-5 w-5 accent-blue-700"
@@ -414,12 +431,41 @@ export default function PlanningCalendar() {
                   Toute la journée
                 </label>
               )}
+              {wholeDay && currentUser?.role === 'admin' && (
+                <div className="mb-3 space-y-3">
+                  <label className="block text-sm font-medium text-gray-700">
+                    Nombre de personnes
+                    <select
+                      value={wholeDayPeopleCount}
+                      onChange={(event) => setWholeDayPeopleCount(Number(event.currentTarget.value))}
+                      className="mt-1 min-h-11 w-full rounded border border-gray-300 bg-white px-3"
+                    >
+                      {[1, 2, 3].map((count) => (
+                        <option key={count} value={count}>{count} personne{count > 1 ? 's' : ''}</option>
+                      ))}
+                    </select>
+                  </label>
+                  <label className="flex min-h-11 items-center gap-3 rounded border border-amber-300 bg-amber-50 px-3 text-sm font-semibold text-amber-900">
+                    <input
+                      type="checkbox"
+                      checked={overrideWholeDay}
+                      onChange={(event) => setOverrideWholeDay(event.currentTarget.checked)}
+                      className="h-5 w-5 accent-amber-700"
+                    />
+                    Forcer les créneaux complets et avertir les personnes inscrites
+                  </label>
+                </div>
+              )}
               <section aria-label="Occupation du jour" className="mb-5">
                 <div className={`grid grid-cols-2 gap-2 ${wholeDay ? '' : 'sm:grid-cols-4'}`}>
                   {wholeDay ? spaces.map(({ value: space, icon }) => {
                     const morningCount = selectedDay.morning[space].reduce((sum, registration) => sum + registration.peopleCount, 0);
                     const afternoonCount = selectedDay.afternoon[space].reduce((sum, registration) => sum + registration.peopleCount, 0);
-                    const blocked = morningCount >= 3 || afternoonCount >= 3;
+                    const exceedsCapacity = morningCount + requestedWholeDayCount > 3 ||
+                      afternoonCount + requestedWholeDayCount > 3;
+                    const blocked = currentUser?.role === 'admin'
+                      ? exceedsCapacity && !overrideWholeDay
+                      : exceedsCapacity;
                     const selected = selectedSpace === space;
                     return (
                       <button
@@ -482,7 +528,7 @@ export default function PlanningCalendar() {
                 <section className="border-t border-gray-200 pt-4">
                   {canSelectWholeDay && wholeDay && wholeDayBlocked && (
                     <p className="mb-3 text-sm text-amber-800" role="status">
-                      Cette option est complète pour au moins une demi-journée.
+                      Le nombre de personnes choisi dépasse la capacité d’au moins une demi-journée.
                     </p>
                   )}
 

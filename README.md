@@ -141,7 +141,7 @@ Sur Render, SQLite doit être placé sur un disque persistant pour conserver les
 - `DELETE /api/planning/registrations/:id` - Se désinscrire
 
 Chaque espace (bois ou métal) accueille au maximum trois personnes par demi-journée, en comptant les groupes.
-Les administrateurs peuvent forcer une réservation au-delà de cette limite; les personnes déjà inscrites au créneau reçoivent alors un courriel d’avertissement.
+Les administrateurs peuvent réserver toute la journée pour un groupe de 1 à 3 personnes et forcer les créneaux au-delà de cette limite; les personnes déjà inscrites sur chaque créneau dépassé reçoivent alors un courriel d’avertissement.
 
 ### Pointage
 - `GET /api/attendance` - Récupérer le pointage

@@ -53,8 +53,15 @@ export const addPlanningRegistrations = (
   date: string,
   slots: PlanningSlotSelection[],
   note: string,
-  peopleCount: number
-) => api.post('/planning/registrations/batch', { date, slots, note, peopleCount });
+  peopleCount: number,
+  override = false
+) => api.post<{ overridden: boolean; notificationsSent: boolean }>('/planning/registrations/batch', {
+  date,
+  slots,
+  note,
+  peopleCount,
+  override,
+});
 export const updatePlanningNote = (id: number, note: string) =>
   api.put(`/planning/registrations/${id}`, { note });
 export const deletePlanningRegistration = (id: number) =>

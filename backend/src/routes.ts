@@ -445,20 +445,32 @@ router.post('/planning/registrations/batch', async (req: Request, res: Response)
   const userId = req.authUser?.id;
   const { date, slots } = req.body;
   const peopleCount = Number(req.body.peopleCount ?? 1);
+  const override = req.body.override === true;
   const note = typeof req.body.note === 'string' ? req.body.note.trim() : '';
   const validSlots = Array.isArray(slots) && slots.length >= 1 && slots.length <= 4 &&
     slots.every((slot) => ['morning', 'afternoon'].includes(slot?.period) && ['wood', 'metal'].includes(slot?.space));
   const uniqueSlots = validSlots && new Set(slots.map((slot: any) => `${slot.period}-${slot.space}`)).size === slots.length;
   if (!userId || !validPlanningDate(date) || !validSlots || !uniqueSlots ||
       !Number.isInteger(peopleCount) || peopleCount < 1 || peopleCount > 3 ||
-      (req.authUser?.role === 'artisan' && peopleCount !== 1) || note.length > 300) {
+      (req.authUser?.role === 'artisan' && peopleCount !== 1) ||
+      (req.body.override !== undefined && typeof req.body.override !== 'boolean') || note.length > 300) {
     res.status(400).json({ error: 'Sélectionnez de 1 à 4 créneaux valides et vérifiez le nombre de personnes.' });
+    return;
+  }
+  if (override && req.authUser?.role !== 'admin') {
+    res.status(403).json({ error: 'Seul un administrateur peut forcer la capacité.' });
     return;
   }
 
   try {
     const result = await withTransaction(async () => {
       const existingBySlot = new Map<string, any>();
+      const overrideNotifications: {
+        email: string;
+        name: string;
+        period: PlanningPeriod;
+        space: PlanningSpace;
+      }[] = [];
       for (const slot of slots) {
         const key = `${slot.period}-${slot.space}`;
         const existing = await getAsync(
@@ -469,12 +481,27 @@ router.post('/planning/registrations/batch', async (req: Request, res: Response)
           'SELECT COALESCE(SUM(peopleCount), 0) AS count FROM planning_registrations WHERE date = ? AND period = ? AND space = ?',
           [date, slot.period, slot.space]
         );
-        if (count >= 3) {
+        if (req.authUser?.role === 'artisan' && count >= 3) {
           return { error: `Toute la journée n’est pas disponible : le créneau ${slot.period === 'morning' ? 'du matin' : 'de l’après-midi'} en ${slot.space === 'wood' ? 'bois' : 'métal'} est complet.` };
         }
         const availableCount = count - (existing?.peopleCount ?? 0);
-        if (availableCount + peopleCount > 3) {
+        const capacityExceeded = availableCount + peopleCount > 3;
+        if (capacityExceeded && !override) {
           return { error: `Il n’y a pas assez de places pour ${slot.period === 'morning' ? 'le matin' : 'l’après-midi'} en ${slot.space === 'wood' ? 'bois' : 'métal'}.` };
+        }
+        if (capacityExceeded) {
+          const affectedUsers = await allAsync(
+            `SELECT u.email, u.name
+             FROM planning_registrations pr
+             JOIN users u ON u.id = pr.userId
+             WHERE pr.date = ? AND pr.period = ? AND pr.space = ?`,
+            [date, slot.period, slot.space]
+          ) as { email: string; name: string }[];
+          overrideNotifications.push(...affectedUsers.map((affectedUser) => ({
+            ...affectedUser,
+            period: slot.period,
+            space: slot.space,
+          })));
         }
         existingBySlot.set(key, existing);
       }
@@ -496,13 +523,27 @@ router.post('/planning/registrations/batch', async (req: Request, res: Response)
           registrations.push({ id: inserted.lastID, ...slot, peopleCount, note: note || null });
         }
       }
-      return { registrations };
+      return { registrations, overrideNotifications };
     });
     if ('error' in result) {
       res.status(409).json({ error: result.error });
       return;
     }
-    res.status(201).json({ registrations: result.registrations });
+    const notifications = await Promise.allSettled(result.overrideNotifications.map((affectedUser) =>
+      sendPlanningOverrideEmail({
+        ...affectedUser,
+        date,
+      })
+    ));
+    const notificationsSent = notifications.every((notification) => notification.status === 'fulfilled');
+    if (!notificationsSent) {
+      console.error('One or more planning override notification emails could not be sent.');
+    }
+    res.status(201).json({
+      registrations: result.registrations,
+      overridden: result.overrideNotifications.length > 0,
+      notificationsSent,
+    });
   } catch (err) {
     res.status(500).json({ error: err });
   }
