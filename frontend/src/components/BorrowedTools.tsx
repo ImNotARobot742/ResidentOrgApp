@@ -1,14 +1,29 @@
 import { useState, useEffect } from 'react';
-import { Tool } from '../../../shared/types';
+import type { Tool, ToolBorrow } from '../../../shared/types';
 import { getTools, createTool, deleteTool, getToolBorrows, borrowTool, returnTool } from '../api';
 import { useUser } from '../context/UserContext';
+
+type ToolBorrowSummary = ToolBorrow & {
+  toolName: string;
+  userName: string;
+  color: string;
+};
+
+const getErrorMessage = (error: unknown, fallback: string) => {
+  if (typeof error === 'object' && error !== null && 'response' in error) {
+    const response = (error as { response?: { data?: { error?: string } } }).response;
+    if (response?.data?.error) return response.data.error;
+  }
+  return fallback;
+};
 
 export default function BorrowedTools() {
   const { currentUser } = useUser();
   const [tools, setTools] = useState<Tool[]>([]);
-  const [borrows, setBorrows] = useState<any[]>([]);
+  const [borrows, setBorrows] = useState<ToolBorrowSummary[]>([]);
   const [newToolName, setNewToolName] = useState('');
   const [loading, setLoading] = useState(false);
+  const [error, setError] = useState('');
 
   useEffect(() => {
     loadTools();
@@ -21,6 +36,7 @@ export default function BorrowedTools() {
       setTools(res.data);
     } catch (err) {
       console.error('Erreur lors du chargement des outils :', err);
+      setError(getErrorMessage(err, 'Impossible de charger la liste des outils.'));
     }
   };
 
@@ -30,6 +46,7 @@ export default function BorrowedTools() {
       setBorrows(res.data);
     } catch (err) {
       console.error('Erreur lors du chargement des emprunts :', err);
+      setError(getErrorMessage(err, 'Impossible de charger les emprunts.'));
     }
   };
 
@@ -39,9 +56,10 @@ export default function BorrowedTools() {
     try {
       await createTool(newToolName);
       setNewToolName('');
-      loadTools();
-    } catch (err: any) {
-      alert(err.response?.data?.error || "Erreur lors de l'ajout de l'outil");
+      setError('');
+      await loadTools();
+    } catch (err) {
+      setError(getErrorMessage(err, "Erreur lors de l'ajout de l'outil."));
     } finally {
       setLoading(false);
     }
@@ -49,35 +67,38 @@ export default function BorrowedTools() {
 
   const handleBorrowTool = async (toolId: number) => {
     if (!currentUser) {
-      alert("Veuillez d'abord sélectionner un utilisateur");
+      setError('Utilisateur introuvable.');
       return;
     }
     try {
-      await borrowTool(toolId, currentUser.id);
-      loadBorrows();
-      loadTools();
+      await borrowTool(toolId);
+      setError('');
+      await Promise.all([loadBorrows(), loadTools()]);
     } catch (err) {
       console.error("Erreur lors de l'emprunt de l'outil :", err);
+      setError(getErrorMessage(err, "Erreur lors de l'emprunt de l'outil."));
     }
   };
 
   const handleReturnTool = async (borrowId: number) => {
     try {
       await returnTool(borrowId);
-      loadBorrows();
-      loadTools();
+      setError('');
+      await Promise.all([loadBorrows(), loadTools()]);
     } catch (err) {
       console.error("Erreur lors de la restitution de l'outil :", err);
+      setError(getErrorMessage(err, 'Erreur lors de la restitution de l’outil.'));
     }
   };
 
   const handleDeleteTool = async (toolId: number) => {
     try {
       await deleteTool(toolId);
-      loadTools();
-      loadBorrows();
+      setError('');
+      await Promise.all([loadTools(), loadBorrows()]);
     } catch (err) {
       console.error("Erreur lors de la suppression de l'outil :", err);
+      setError(getErrorMessage(err, "Erreur lors de la suppression de l'outil."));
     }
   };
 
@@ -86,10 +107,12 @@ export default function BorrowedTools() {
   return (
     <div className="w-full">
       <h2 className="text-2xl font-bold mb-6">Outils empruntés</h2>
+      {error && <p role="alert" className="mb-4 rounded border border-red-200 bg-red-50 p-3 text-sm text-red-800">{error}</p>}
 
       {/* Currently Borrowed */}
       <div className="mb-8">
         <h3 className="text-xl font-semibold mb-4">Emprunts en cours</h3>
+        <p className="mb-3 text-sm text-gray-600">Un outil retiré de la liste reste visible ici tant qu’il n’a pas été restitué.</p>
         {borrows.length === 0 ? (
           <p className="text-gray-500">Aucun outil actuellement emprunté</p>
         ) : (
@@ -109,14 +132,22 @@ export default function BorrowedTools() {
                     le {new Date(borrow.borrowDate).toLocaleDateString('fr-FR')}
                   </p>
                 </div>
-                {currentUser?.id === borrow.userId && (
+                <div className="flex flex-wrap gap-2">
+                  {(currentUser?.id === borrow.userId || currentUser?.role === 'admin') && (
+                    <button
+                      onClick={() => handleReturnTool(borrow.id)}
+                      className="px-4 py-2 bg-red-500 text-white rounded hover:bg-red-600"
+                    >
+                      Restituer
+                    </button>
+                  )}
                   <button
-                    onClick={() => handleReturnTool(borrow.id)}
-                    className="px-4 py-2 bg-red-500 text-white rounded hover:bg-red-600"
+                    onClick={() => handleDeleteTool(borrow.toolId)}
+                    className="px-4 py-2 bg-gray-300 rounded hover:bg-gray-400"
                   >
-                    Restituer
+                    Retirer de la liste
                   </button>
-                )}
+                </div>
               </div>
             ))}
           </div>
@@ -146,7 +177,7 @@ export default function BorrowedTools() {
                     onClick={() => handleDeleteTool(tool.id)}
                     className="flex-1 px-3 py-2 bg-gray-300 hover:bg-gray-400 rounded sm:flex-none"
                   >
-                    Supprimer
+                    Retirer de la liste
                   </button>
                 </div>
               </div>

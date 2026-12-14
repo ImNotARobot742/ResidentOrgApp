@@ -54,6 +54,7 @@ export interface Tool {
   id: number;
   name: string;
   available: boolean;
+  listed: boolean;
 }
 
 export interface ToolBorrow {

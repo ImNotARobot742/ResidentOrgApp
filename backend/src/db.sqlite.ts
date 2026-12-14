@@ -162,9 +162,14 @@ async function initializeDatabase() {
     CREATE TABLE IF NOT EXISTS tools (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       name TEXT UNIQUE NOT NULL,
-      available BOOLEAN NOT NULL DEFAULT TRUE
+      available BOOLEAN NOT NULL DEFAULT TRUE,
+      listed BOOLEAN NOT NULL DEFAULT TRUE
     )
   `);
+  const toolColumns = await allAsync('PRAGMA table_info(tools)') as { name: string }[];
+  if (!toolColumns.some((column) => column.name === 'listed')) {
+    await runAsync('ALTER TABLE tools ADD COLUMN listed BOOLEAN NOT NULL DEFAULT TRUE');
+  }
 
   await runAsync(`
     CREATE TABLE IF NOT EXISTS tool_borrows (

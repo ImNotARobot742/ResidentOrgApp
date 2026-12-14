@@ -94,8 +94,8 @@ export const deleteTool = (id: number) => api.delete(`/tools/${id}`);
 
 // Tool Borrows
 export const getToolBorrows = () => api.get('/tool-borrows');
-export const borrowTool = (toolId: number, userId: number) =>
-  api.post('/tool-borrows', { toolId, userId });
+export const borrowTool = (toolId: number) =>
+  api.post('/tool-borrows', { toolId });
 export const returnTool = (id: number) => api.put(`/tool-borrows/${id}/return`, {});
 
 export default api;

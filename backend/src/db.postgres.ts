@@ -152,9 +152,18 @@ async function initializeDatabase() {
     CREATE TABLE IF NOT EXISTS tools (
       id ${identityPrimaryKey},
       name TEXT UNIQUE NOT NULL,
-      available BOOLEAN NOT NULL DEFAULT TRUE
+      available BOOLEAN NOT NULL DEFAULT TRUE,
+      listed BOOLEAN NOT NULL DEFAULT TRUE
     )
   `);
+  const { count: listedColumnExists } = await getAsync(
+    `SELECT COUNT(*) AS count
+     FROM information_schema.columns
+     WHERE table_schema = current_schema() AND table_name = 'tools' AND column_name = 'listed'`
+  );
+  if (!listedColumnExists) {
+    await runAsync('ALTER TABLE tools ADD COLUMN listed BOOLEAN NOT NULL DEFAULT TRUE');
+  }
   await runAsync(`
     CREATE TABLE IF NOT EXISTS tool_borrows (
       id ${identityPrimaryKey},

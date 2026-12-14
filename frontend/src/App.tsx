@@ -46,9 +46,7 @@ export default function App() {
   const tabs: { id: Tab; label: string; icon: string }[] = [
     { id: 'planning', label: 'Planning', icon: '📅' },
     { id: 'clocking', label: 'Pointage', icon: '⏰' },
-    ...(currentUser.role === 'admin' || currentUser.role === 'artisan'
-      ? [{ id: 'tools' as Tab, label: 'Outils', icon: '🔧' }]
-      : []),
+    { id: 'tools', label: 'Outils', icon: '🔧' },
     ...(currentUser.role === 'admin' ? [{ id: 'accounts' as Tab, label: 'Comptes', icon: '♙' }] : []),
   ];
 

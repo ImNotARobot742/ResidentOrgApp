@@ -7,7 +7,7 @@ Prototype full-stack pour gérer les présences, le pointage et les outils empru
 - **Planning des espaces** : Réserver les espaces bois et métal par demi-journée, avec trois personnes maximum par espace; les artisans peuvent réserver toute la journée en menuiserie ou métallerie si les créneaux du matin et de l’après-midi sont disponibles. Les administrateurs peuvent forcer un créneau complet, ce qui envoie un avertissement par courriel aux personnes déjà inscrites.
 - **Pointage** : Les réservations du planning marquent automatiquement le compte inscrit comme présent; les demi-journées sont cumulées par période et deux demi-journées comptent pour un jour complet. Le pointage manuel reste disponible.
 - **Export CSV** : Exporter le pointage mensuel avec le nombre de jours
-- **Outils empruntés** : Suivre les outils empruntés par l'équipe
+- **Outils empruntés** : Tous les comptes partagent la liste, peuvent ajouter ou retirer des outils, et peuvent emprunter ou restituer leurs propres emprunts. Seul l’admin peut restituer l’emprunt d’un autre compte; retirer un outil ne supprime pas son emprunt en cours.
 
 ## Technologies
 
@@ -157,14 +157,14 @@ Pour le résumé admin, le pointage manuel compte comme un jour complet. Les dem
 Le pointage manuel compte comme un jour complet dans le sommaire admin; les demi-journées planifiées sont arrondies à l’entier inférieur après cumul mensuel.
 
 ### Outils
-- `GET /api/tools` - Récupérer tous les outils
-- `POST /api/tools` - Ajouter un outil
-- `DELETE /api/tools/:id` - Supprimer un outil
+- `GET /api/tools` - Récupérer tous les outils (tout compte connecté)
+- `POST /api/tools` - Ajouter un outil (tout compte connecté)
+- `DELETE /api/tools/:id` - Retirer un outil de la liste sans effacer son emprunt en cours (tout compte connecté)
 
 ### Emprunts d'outils
 - `GET /api/tool-borrows` - Récupérer les emprunts en cours
-- `POST /api/tool-borrows` - Emprunter un outil
-- `PUT /api/tool-borrows/:id/return` - Restituer un outil
+- `POST /api/tool-borrows` - Emprunter un outil pour son propre compte
+- `PUT /api/tool-borrows/:id/return` - Restituer son propre emprunt; l’admin peut aussi restituer l’emprunt d’un autre compte
 
 ## Notes
 ajouter check lecture de mdp 

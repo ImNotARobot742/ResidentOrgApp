@@ -862,9 +862,9 @@ router.get('/attendance/export/:month', requireRole('admin', 'artisan', 'institu
 
 // ============= TOOLS =============
 
-router.get('/tools', requireRole('admin', 'artisan'), async (req: Request, res: Response) => {
+router.get('/tools', async (req: Request, res: Response) => {
   try {
-    const tools = await allAsync('SELECT * FROM tools ORDER BY name');
+    const tools = await allAsync('SELECT * FROM tools WHERE listed = TRUE ORDER BY name');
     res.json(tools);
   } catch (err) {
     res.status(500).json({ error: err });
@@ -873,9 +873,23 @@ router.get('/tools', requireRole('admin', 'artisan'), async (req: Request, res: 
 
 router.post('/tools', async (req: Request, res: Response) => {
   try {
-    const { name } = req.body;
-    const result = await runAsync('INSERT INTO tools (name, available) VALUES (?, TRUE)', [name]);
-    res.json({ id: result.lastID, name, available: true });
+    const name = typeof req.body.name === 'string' ? req.body.name.trim() : '';
+    if (!name || name.length > 100) {
+      res.status(400).json({ error: 'Le nom de l’outil doit contenir de 1 à 100 caractères.' });
+      return;
+    }
+    const existing = await getAsync('SELECT id, name, listed FROM tools WHERE LOWER(name) = LOWER(?)', [name]);
+    if (existing?.listed) {
+      res.status(400).json({ error: 'Cet outil existe déjà' });
+      return;
+    }
+    if (existing) {
+      await runAsync('UPDATE tools SET listed = TRUE WHERE id = ?', [existing.id]);
+      res.json({ id: existing.id, name: existing.name, available: true, listed: true });
+      return;
+    }
+    const result = await runAsync('INSERT INTO tools (name, available, listed) VALUES (?, TRUE, TRUE)', [name]);
+    res.status(201).json({ id: result.lastID, name, available: true, listed: true });
   } catch (err: any) {
     if (isUniqueConstraintError(err)) {
       res.status(400).json({ error: 'Cet outil existe déjà' });
@@ -887,7 +901,7 @@ router.post('/tools', async (req: Request, res: Response) => {
 
 // ============= TOOL BORROWS =============
 
-router.get('/tool-borrows', requireRole('admin', 'artisan'), async (req: Request, res: Response) => {
+router.get('/tool-borrows', async (req: Request, res: Response) => {
   try {
     const query = `
       SELECT 
@@ -898,42 +912,61 @@ router.get('/tool-borrows', requireRole('admin', 'artisan'), async (req: Request
       FROM tool_borrows tb
       JOIN tools t ON tb.toolId = t.id
       JOIN users u ON tb.userId = u.id
-      WHERE tb.returnDate IS NULL${req.authUser?.role === 'admin' ? '' : ' AND tb.userId = ?'}
+      WHERE tb.returnDate IS NULL
       ORDER BY tb.borrowDate DESC
     `;
-    const rows = await allAsync(query, req.authUser?.role === 'admin' ? [] : [req.authUser!.id]);
+    const rows = await allAsync(query);
     res.json(rows);
   } catch (err) {
     res.status(500).json({ error: err });
   }
 });
 
-router.post('/tool-borrows', requireRole('admin', 'artisan'), async (req: Request, res: Response) => {
+router.post('/tool-borrows', requireRole('admin', 'artisan', 'institut'), async (req: Request, res: Response) => {
   try {
     const toolId = Number(req.body.toolId);
-    const userId = req.authUser?.role === 'admin' ? Number(req.body.userId ?? req.authUser.id) : req.authUser!.id;
-    if (!Number.isInteger(toolId) || !Number.isInteger(userId)) {
+    const userId = req.authUser!.id;
+    if (!Number.isInteger(toolId) || toolId < 1) {
       res.status(400).json({ error: 'Emprunt invalide.' });
       return;
     }
     const now = new Date().toISOString();
-    const result = await runAsync(
-      'INSERT INTO tool_borrows (toolId, userId, borrowDate, returnDate) VALUES (?, ?, ?, NULL)',
-      [toolId, userId, now]
-    );
-    res.json({ id: result.lastID, toolId, userId, borrowDate: now, returnDate: null });
+    const result = await withTransaction(async () => {
+      const tool = await getAsync('SELECT id FROM tools WHERE id = ?', [toolId]);
+      if (!tool) return { error: 'Outil introuvable.' };
+
+      const activeBorrow = await getAsync(
+        'SELECT id FROM tool_borrows WHERE toolId = ? AND returnDate IS NULL',
+        [toolId]
+      );
+      if (activeBorrow) return { error: 'Cet outil est déjà emprunté.' };
+
+      const inserted = await runAsync(
+        'INSERT INTO tool_borrows (toolId, userId, borrowDate, returnDate) VALUES (?, ?, ?, NULL)',
+        [toolId, userId, now]
+      );
+      return { id: inserted.lastID };
+    });
+    if ('error' in result) {
+      res.status(result.error === 'Outil introuvable.' ? 404 : 409).json({ error: result.error });
+      return;
+    }
+    res.status(201).json({ id: result.id, toolId, userId, borrowDate: now, returnDate: null });
   } catch (err) {
     res.status(500).json({ error: err });
   }
 });
 
-router.put('/tool-borrows/:id/return', requireRole('admin', 'artisan'), async (req: Request, res: Response) => {
+router.put('/tool-borrows/:id/return', requireRole('admin', 'artisan', 'institut'), async (req: Request, res: Response) => {
   try {
     const { id } = req.params;
     const now = new Date().toISOString();
     const result = req.authUser?.role === 'admin'
-      ? await runAsync('UPDATE tool_borrows SET returnDate = ? WHERE id = ?', [now, id])
-      : await runAsync('UPDATE tool_borrows SET returnDate = ? WHERE id = ? AND userId = ?', [now, id, req.authUser!.id]);
+      ? await runAsync('UPDATE tool_borrows SET returnDate = ? WHERE id = ? AND returnDate IS NULL', [now, id])
+      : await runAsync(
+        'UPDATE tool_borrows SET returnDate = ? WHERE id = ? AND userId = ? AND returnDate IS NULL',
+        [now, id, req.authUser!.id]
+      );
     res.json({ success: result.changes > 0 });
   } catch (err) {
     res.status(500).json({ error: err });
@@ -942,8 +975,16 @@ router.put('/tool-borrows/:id/return', requireRole('admin', 'artisan'), async (r
 
 router.delete('/tools/:id', async (req: Request, res: Response) => {
   try {
-    const { id } = req.params;
-    await runAsync('DELETE FROM tools WHERE id = ?', [id]);
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id) || id < 1) {
+      res.status(400).json({ error: 'Outil invalide.' });
+      return;
+    }
+    const result = await runAsync('UPDATE tools SET listed = FALSE WHERE id = ? AND listed = TRUE', [id]);
+    if (!result.changes) {
+      res.status(404).json({ error: 'Outil introuvable.' });
+      return;
+    }
     res.json({ success: true });
   } catch (err) {
     res.status(500).json({ error: err });
